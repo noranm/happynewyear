@@ -215,9 +215,6 @@ export default function JeonGame({ onReturnToVillage, onGameEnd, statsRepository
           vibrate(VIBRATION.CAUGHT);
           r?.burst('caught', sim.kid.x);
           break;
-        case 'refill':
-          r?.burst('refill', sim.slots[sim.imo.refillSlot]?.x ?? 64);
-          break;
         case 'end': {
           releaseAllInput();
           jeonAudio.play(sim.gameOver ? 'gameover' : 'end');

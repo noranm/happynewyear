@@ -52,7 +52,6 @@ export type SimEvent =
   | 'look'
   | 'focus'
   | 'caught'
-  | 'refill'
   | 'end'
   | 'result';
 
@@ -60,8 +59,10 @@ export interface Slot {
   /** 전 종류 (JEON_TYPES 순서) */
   type: number;
   x: number;
-  /** 소쿠리 안 줄 번호 (0 뒷줄 · 1 앞줄) */
-  index: number;
+  /** 소쿠리 중심 기준 세로 위치 (그리기용, 작을수록 뒤) */
+  dy: number;
+  /** 모양 변주 (뒤집기·기울기 조합, 그리기용) */
+  variant: number;
   has: boolean;
   t: number;
 }
@@ -87,7 +88,7 @@ export interface Sim {
     stun: number;
   };
   slots: Slot[];
-  imo: { x: number; refillSlot: number; refillT: number };
+  imo: { x: number };
   mom: {
     state: MomState;
     t: number;
@@ -114,16 +115,33 @@ export interface Sim {
 
 export type Rng = () => number;
 
-/** 소쿠리에 세 가지 전을 골고루 섞어 담는다 (뒷줄·앞줄 엇갈리게) */
+/** 고정 씨앗 난수 (매 판 같은 모양으로 담기도록) */
+const seeded = (n: number) => {
+  const s = Math.sin(n * 91.7 + 13.3) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+/**
+ * 소쿠리에 같은 종류끼리 모아 담는다: 왼쪽 동그랑땡 · 가운데 명태전 · 오른쪽 산적.
+ * 사람이 하나씩 올려놓은 것처럼 위치·모양이 조금씩 다르고 살짝 포개진다.
+ */
 function createSlots(): Slot[] {
   const slots: Slot[] = [];
-  BASKET.ROWS.forEach((_, row) => {
-    let col = 0;
-    for (let x = BASKET.X0 + row * (BASKET.STEP / 2); x <= BASKET.X1; x += BASKET.STEP, col++) {
-      slots.push({ type: (col * 2 + row) % 3, x, index: row, has: true, t: 0 });
+  let seed = 1;
+  BASKET.GROUP_X.forEach((gx, type) => {
+    let placed = 0;
+    while (placed < BASKET.PER_GROUP) {
+      const x = gx + (seeded(seed++) * 2 - 1) * BASKET.GROUP_HALF;
+      const dy = (seeded(seed++) * 2 - 1) * (BASKET.RY - 5);
+      // 소쿠리 안쪽(키친타월 위)에만
+      const inside = ((x - BASKET.CX) / (BASKET.RX - 7)) ** 2 + (dy / (BASKET.RY - 4)) ** 2 <= 1;
+      if (!inside) continue;
+      slots.push({ type, x: Math.round(x), dy: Math.round(dy), variant: Math.floor(seeded(seed++) * 6), has: true, t: 0 });
+      placed++;
     }
   });
-  return slots;
+  // 뒤쪽부터 그리도록 정렬
+  return slots.sort((a, b) => a.dy - b.dy);
 }
 
 export function createSim(): Sim {
@@ -135,7 +153,7 @@ export function createSim(): Sim {
     elapsed: 0,
     kid: { x: KID.START_X, moving: false, headDown: false, eat: 'idle', reach: 0, slot: -1, chew: 0, mouthType: -1, stun: 0 },
     slots: createSlots(),
-    imo: { x: IMO.X, refillSlot: -1, refillT: 0 },
+    imo: { x: IMO.X },
     mom: { state: 'cook', t: 0, duration: MOM.FIRST_COOK, side: -1, target: 0, lean: 0, rise: 0, gaze: 0, fake: false, sinceFocus: 0, scold: '' },
     exposed: false,
     eaten: 0,
@@ -198,7 +216,7 @@ export function isKidInView(sim: Sim): boolean {
 /** 엄마 시야 도형 (아이 줄 기준 가로 좌표). 판정과 화면 표시가 같은 값을 쓴다. */
 export function viewGeometry(sim: Sim) {
   const m = sim.mom;
-  const eyeX = WORLD.MID + m.lean;
+  const eyeX = MOM.BASE_X + m.lean;
   const gazeX = eyeX + m.gaze * VIEW.GAZE_REACH;
   const shieldC = sim.imo.x + (sim.imo.x - eyeX) * VIEW.PARALLAX;
   return { eyeX, gazeX, shieldC };
@@ -305,12 +323,12 @@ function stepMomPose(sim: Sim, dt: number) {
       break;
     case 'focusStare':
       rise = MOM_POSE.FOCUS_RISE;
-      gaze = clamp((sim.kid.x - WORLD.MID) / VIEW.GAZE_REACH, -1, 1) * 0.6;
+      gaze = clamp((sim.kid.x - MOM.BASE_X) / VIEW.GAZE_REACH, -1, 1) * 0.6;
       break;
     case 'angry':
       rise = MOM_POSE.ANGRY_RISE;
-      lean = clamp((sim.kid.x - WORLD.MID) / WORLD.MID, -1, 1) * 9;
-      gaze = clamp((sim.kid.x - WORLD.MID) / VIEW.GAZE_REACH, -1, 1);
+      lean = clamp((sim.kid.x - MOM.BASE_X) / WORLD.MID, -1, 1) * 9;
+      gaze = clamp((sim.kid.x - MOM.BASE_X) / VIEW.GAZE_REACH, -1, 1);
       break;
   }
   m.lean = approach(m.lean, lean, MOM_POSE.LEAN_RATE, dt);
@@ -318,19 +336,14 @@ function stepMomPose(sim: Sim, dt: number) {
   m.gaze = m.state === 'focusSweep' ? gaze : approach(m.gaze, gaze, MOM_POSE.GAZE_RATE, dt);
 }
 
-/** 이모는 자리를 옮기지 않는다. 빈 자리에 전을 다시 담아 주는 일만 한다. */
-function stepImo(sim: Sim, dt: number, events: SimEvent[]) {
-  const imo = sim.imo;
-  if (imo.refillT > 0) imo.refillT = Math.max(0, imo.refillT - dt);
-  sim.slots.forEach((s, i) => {
+/** 먹은 자리는 일정 시간 뒤 조용히 다시 채워진다 (캐릭터 동작 없이 내부 로직으로만) */
+function stepBasket(sim: Sim, dt: number) {
+  sim.slots.forEach((s) => {
     if (s.has) return;
     s.t += dt;
     if (s.t >= BASKET.REFILL_TIME) {
       s.has = true;
       s.t = 0;
-      imo.refillSlot = i;
-      imo.refillT = BASKET.REFILL_ANIM;
-      events.push('refill');
     }
   });
 }
@@ -473,7 +486,7 @@ export function stepSim(sim: Sim, rawDt: number, input: FrameInput, rng: Rng = M
     case 'play': {
       sim.elapsed = Math.min(GAME.DURATION, sim.elapsed + dt);
       stepMom(sim, dt, rng, events);
-      stepImo(sim, dt, events);
+      stepBasket(sim, dt);
       stepKid(sim, dt, input, events);
       checkCaught(sim, events);
       if (sim.gameOver || sim.elapsed >= GAME.DURATION) {

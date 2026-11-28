@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => ({
     outDir: mode === 'artifact' ? 'dist-artifact' : 'dist',
     assetsInlineLimit: mode === 'artifact' ? 100_000_000 : 4096,
     rollupOptions: {
-      input: mode === 'artifact' ? artifactEntry : { main: 'index.html', kite: 'kite.html' },
+      input: mode === 'artifact' ? artifactEntry : { main: 'index.html', kite: 'kite.html', jeon: 'jeon.html' },
     },
   },
 }));

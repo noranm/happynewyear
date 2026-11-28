@@ -31,26 +31,30 @@ export const KID = {
   STUN: 1.4,
 } as const;
 
-/** 완성된 전이 섞여 담긴 큰 소쿠리 하나. 아이는 손이 닿는 가장 가까운 전을 집는다. */
+/**
+ * 완성된 전을 담은 둥근 대나무 소쿠리 하나 (이모 뒤, 아이 바로 앞).
+ * 왼쪽엔 동그랑땡, 가운데 명태전, 오른쪽 산적이 종류별로 모여 살짝 포개져 있다.
+ * 아이는 손이 닿는 가장 가까운 전을 먹는다.
+ */
 export const BASKET = {
   CX: 56,
-  /** 소쿠리 반폭·반높이 */
-  RX: 46,
-  RY: 9,
-  /** 전이 놓이는 가로 범위와 간격 */
-  X0: 16,
-  X1: 96,
-  STEP: 6,
-  /** 뒷줄·앞줄 세로 위치 (소쿠리 중심 기준) */
-  ROWS: [-3, 2],
-  /** 집어 간 자리를 이모가 다시 채우는 시간 */
+  /** 소쿠리 반폭·반높이 (비스듬히 내려다본 타원) */
+  RX: 36,
+  RY: 13,
+  /** 종류별 무더기 중심 x (JEON_TYPES 순서: 동그랑땡·명태전·산적) */
+  GROUP_X: [33, 56, 79],
+  /** 무더기 하나의 반폭 */
+  GROUP_HALF: 10,
+  /** 무더기당 전 개수 */
+  PER_GROUP: 8,
+  /** 먹은 자리가 다시 채워지는 시간 (화면 연출 없이 내부 로직으로만) */
   REFILL_TIME: 4.0,
-  REFILL_ANIM: 0.6,
 } as const;
 
 /** 이모는 원작의 덩치 큰 앞자리 친구처럼 제자리에 앉아 전만 부친다 (숨을 자리는 고정) */
 export const IMO = {
-  X: 56,
+  /** 엄마보다 살짝 오른쪽 앞에 비스듬히 앉음 */
+  X: 60,
 } as const;
 
 /** 엄마 시선 판정. 화면에 그리는 시야(노란 빛)도 같은 값을 쓴다. */
@@ -73,8 +77,8 @@ export const VIEW = {
 export const MOM_POSE = {
   LOOK_LEAN: 11,
   GLANCE_LEAN: 3,
-  FOCUS_RISE: -9,
-  ANGRY_RISE: -7,
+  FOCUS_RISE: -6,
+  ANGRY_RISE: -5,
   LEAN_RATE: 10,
   GAZE_RATE: 9,
 } as const;
@@ -125,6 +129,8 @@ export const MOM_CURVE: readonly MomDifficulty[] = [
 ];
 
 export const MOM = {
+  /** 프라이팬 건너편, 이모보다 살짝 왼쪽에 앉음 (시선의 출발점) */
+  BASE_X: 50,
   ANGRY_TIME: 1.6,
   AFTER_ANGRY_COOK_BONUS: 1.2,
   FIRST_COOK: 2.6,

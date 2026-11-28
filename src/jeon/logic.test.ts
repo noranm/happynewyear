@@ -315,7 +315,7 @@ describe('한 판 시뮬레이션', () => {
       if (st === 'cook' || st === 'angry') return { eat: true, dir: 0 };
       if (st === 'glance' || st === 'look') {
         // 이모 그림자(엄마 반대쪽)로 이동, 먹지 않음
-        const eyeX = WORLD.MID + x.mom.lean;
+        const eyeX = MOM.BASE_X + x.mom.lean;
         const shield = x.imo.x + (x.imo.x - eyeX) * VIEW.PARALLAX;
         const d = shield - x.kid.x;
         return { eat: false, dir: Math.abs(d) > 4 ? Math.sign(d) : 0 };
