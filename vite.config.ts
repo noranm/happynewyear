@@ -9,9 +9,13 @@ const artifactEntry =process.env.ARTIFACT_ENTRY ?? 'kite.html';
 
 export default defineConfig(({ mode }) => ({
   plugins: mode === 'artifact' ? [react(), viteSingleFile()] : [react()],
+  // Relative asset paths so the build works under GitHub Pages' /happynewyear/ subpath.
+  base: './',
   build: {
     outDir: mode === 'artifact' ? 'dist-artifact' : 'dist',
     assetsInlineLimit: mode === 'artifact' ? 100_000_000 : 4096,
-    ...(mode === 'artifact' ? { rollupOptions: { input: artifactEntry } } : {}),
+    rollupOptions: {
+      input: mode === 'artifact' ? artifactEntry : { main: 'index.html', kite: 'kite.html' },
+    },
   },
 }));
