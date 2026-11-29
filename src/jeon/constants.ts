@@ -20,11 +20,11 @@ export const GAME = {
 export const SUSPICION = {
   MAX: 100,
   /** 전을 먹지 않고 입이 비어 있을 때 초당 감소량 */
-  DECAY_PER_SEC: 3,
+  DECAY_PER_SEC: 4,
   /** 입이 빈 뒤 이 시간이 지나야 감소가 시작된다 (먹고 바로 쉬는 반복을 덜 유리하게) */
-  DECAY_DELAY: 1.0,
+  DECAY_DELAY: 0.6,
   /** 집중 감시 중 적발 (집중 감시 1회당 최대 한 번) */
-  FOCUS_CAUGHT: 40,
+  FOCUS_CAUGHT: 30,
   /** 오빠의 고자질 */
   OPPA_TATTLE: 25,
   /** 이 시점(초)부터 게이지와 수치를 숨긴다 (내부 값은 그대로) */
@@ -152,13 +152,13 @@ export const MOM_POSE = {
  */
 export const FOCUS = {
   /** 다음 집중 감시까지 간격: 경과 시간에 따라 GAP_EARLY → GAP_LATE 로 완만하게 */
-  GAP_EARLY: [3.5, 7.0],
-  GAP_LATE: [3.5, 7.0],
+  GAP_EARLY: [4.5, 8.5],
+  GAP_LATE: [4.0, 7.5],
   /** 게임 시작 후 첫 감시까지 */
   FIRST: [3.0, 5.0],
-  STOP: 0.4,
-  SUSPECT: 0.55,
-  RISE: 0.3,
+  STOP: 0.45,
+  SUSPECT: 0.65,
+  RISE: 0.4,
   /** 판정 시간 = SWEEP + STARE (1~2초 무작위) */
   SWEEP: 0.6,
   STARE_MIN: 0.4,
