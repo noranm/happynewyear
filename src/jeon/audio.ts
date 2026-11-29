@@ -1,13 +1,39 @@
-// 효과음을 Web Audio로 직접 합성한다 (외부 음원 없음). 배경은 지글지글 전 부치는 소리.
+// 효과음을 Web Audio로 직접 합성한다 (외부 음원 없음).
+// 배경음악 없이, 지글지글 기름 소리 + 째깍째깍 초시계 + 상황별 효과음으로 긴장감을 만든다.
+// 모바일 자동재생 제한 때문에 '게임 시작' 버튼을 누른 뒤에만 소리가 난다. 볼륨은 constants.ts의 AUDIO.
 
-export type JeonSound = 'tick' | 'start' | 'grab' | 'swallow' | 'glance' | 'focus' | 'caught' | 'end' | 'gameover' | 'newBest';
+import { AUDIO } from './constants';
+
+export type JeonSound =
+  | 'tick' // 카운트다운
+  | 'start'
+  | 'clock' // 초시계 째깍
+  | 'heartbeat' // 집중 감시 중 심장 박동
+  | 'nibble' // 조용한 전 먹기 (오물)
+  | 'chew' // 작은 소리 나는 전 (쩝)
+  | 'crunch' // 바삭한 전 (바삭)
+  | 'swallow'
+  | 'focus' // 뒤집개 멈춤
+  | 'success' // 집중 감시 회피
+  | 'whistle' // 휘파람 시치미
+  | 'caught' // 적발: 깜짝
+  | 'step' // 오빠 발걸음
+  | 'tattle' // 오빠 고자질
+  | 'momLine' // 엄마 혼잣말 "흠"
+  | 'hide' // 의심도 게이지 숨김
+  | 'end'
+  | 'gameover'
+  | 'newBest';
+
+const V = AUDIO.VOLUME;
 
 class JeonAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private ambient!: GainNode;
   private noiseBuffer!: AudioBuffer;
-  private sizzle!: GainNode;
   private enabled = true;
+  private playing = false;
   private crackleTimer: number | null = null;
 
   unlock() {
@@ -27,31 +53,35 @@ class JeonAudio {
     const ctx = new AC();
     this.ctx = ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = 0.8;
+    this.master.gain.value = AUDIO.MASTER;
     this.master.connect(ctx.destination);
+    this.ambient = ctx.createGain();
+    this.ambient.gain.value = 0;
+    this.ambient.connect(this.master);
 
     const len = ctx.sampleRate * 2;
     this.noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noiseBuffer.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 
-    // 지글지글: 높은 대역 잡음을 잔잔하게
+    // 지글지글: 높은 대역 잡음을 잔잔하게 (게임 중에만 들림)
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.loop = true;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 3200;
-    this.sizzle = ctx.createGain();
-    this.sizzle.gain.value = 0.018;
-    src.connect(hp).connect(this.sizzle).connect(this.master);
+    const sizzle = ctx.createGain();
+    sizzle.gain.value = V.sizzle;
+    src.connect(hp).connect(sizzle).connect(this.ambient);
     src.start();
 
-    // 기름 튀는 톡톡 소리
+    // 기름 튀는 톡톡 + 보글보글
     const crackle = () => {
-      this.crackleTimer = window.setTimeout(crackle, 90 + Math.random() * 420);
-      if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
-      this.noise(0.03, 4000 + Math.random() * 3000, 0.05 + Math.random() * 0.05);
+      this.crackleTimer = window.setTimeout(crackle, 110 + Math.random() * 380);
+      if (!this.ctx || !this.enabled || !this.playing || this.ctx.state !== 'running') return;
+      if (Math.random() < 0.6) this.noise(0.03, 4000 + Math.random() * 3000, V.bubble * 2, 0, this.ambient);
+      else this.tone(320 + Math.random() * 200, 0.05, 'sine', V.bubble, 0, 520 + Math.random() * 200, this.ambient);
     };
     if (this.crackleTimer == null) crackle();
   }
@@ -61,8 +91,17 @@ class JeonAudio {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(on ? 0.8 : 0, t, 0.05);
+    this.master.gain.setTargetAtTime(on ? AUDIO.MASTER : 0, t, 0.05);
     if (on && this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** 게임 중일 때만 배경 지글지글 소리를 켠다 (일시정지·종료 시 끔) */
+  setPlaying(on: boolean) {
+    this.playing = on;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.ambient.gain.cancelScheduledValues(t);
+    this.ambient.gain.setTargetAtTime(on ? 1 : 0, t, 0.15);
   }
 
   setHidden(hidden: boolean) {
@@ -71,7 +110,7 @@ class JeonAudio {
     else if (this.enabled) void this.ctx.resume();
   }
 
-  private tone(freq: number, dur: number, type: OscillatorType, vol: number, delay = 0, slideTo?: number) {
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, delay = 0, slideTo?: number, out?: AudioNode) {
     const ctx = this.ctx!;
     const t = ctx.currentTime + delay;
     const o = ctx.createOscillator();
@@ -82,12 +121,12 @@ class JeonAudio {
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vol, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(out ?? this.master);
     o.start(t);
     o.stop(t + dur + 0.02);
   }
 
-  private noise(dur: number, freq: number, vol: number, delay = 0) {
+  private noise(dur: number, freq: number, vol: number, delay = 0, out?: AudioNode) {
     const ctx = this.ctx!;
     const t = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
@@ -98,10 +137,12 @@ class JeonAudio {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(out ?? this.master);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
+
+  private tickTock = false;
 
   play(name: JeonSound) {
     if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
@@ -112,35 +153,80 @@ class JeonAudio {
       case 'start':
         this.tone(880, 0.18, 'square', 0.045);
         break;
-      case 'grab':
-        // 앙: 입에 쏙
-        this.tone(320, 0.07, 'square', 0.05, 0, 200);
-        this.tone(380, 0.07, 'square', 0.035, 0.12, 240);
+      case 'clock':
+        // 째깍째깍: 높은 '째' · 조금 낮은 '깍'을 번갈아
+        this.tickTock = !this.tickTock;
+        this.noise(0.025, this.tickTock ? 5200 : 3800, V.tick * 2.4);
+        this.tone(this.tickTock ? 2100 : 1700, 0.02, 'square', V.tick * 0.5);
+        break;
+      case 'heartbeat':
+        this.tone(62, 0.13, 'sine', V.heartbeat, 0, 44);
+        this.tone(58, 0.16, 'sine', V.heartbeat * 0.7, 0.2, 40);
+        break;
+      case 'nibble':
+        this.tone(500, 0.05, 'triangle', V.nibble * 0.6, 0, 380);
+        break;
+      case 'chew':
+        this.tone(320, 0.07, 'square', V.nibble, 0, 200);
+        this.tone(380, 0.07, 'square', V.nibble * 0.7, 0.12, 240);
+        break;
+      case 'crunch':
+        // 바삭: 짧은 잡음 두세 번
+        for (let i = 0; i < 3; i++) this.noise(0.045, 2600 + Math.random() * 1600, V.crunch * (1 - i * 0.25), i * 0.06);
         break;
       case 'swallow':
-        // 꿀꺽 + 반짝
-        this.tone(260, 0.12, 'triangle', 0.07, 0, 140);
-        this.tone(784, 0.1, 'triangle', 0.045, 0.1);
-        break;
-      case 'glance':
-        // 아주 작은 옷 스치는 소리 (고개 돌리는 예고)
-        this.noise(0.12, 1200, 0.07);
+        this.tone(260, 0.12, 'triangle', V.swallow, 0, 140);
         break;
       case 'focus':
-        // 뒤집개 멈춤 + 흠…? 올라가는 낮은 음
-        this.tone(1568, 0.04, 'square', 0.03);
-        this.tone(220, 0.45, 'triangle', 0.09, 0.15, 320);
+        // 뒤집개를 '딱' 내려놓는 소리
+        this.tone(1568, 0.04, 'square', 0.025);
+        this.noise(0.05, 900, 0.08);
         break;
+      case 'success':
+        [784, 988, 1318].forEach((f, i) => this.tone(f, 0.12, 'square', V.success, i * 0.07));
+        break;
+      case 'whistle': {
+        // 휘이~ 휘: 사인파를 올렸다 내림
+        const ctx = this.ctx;
+        const t = ctx.currentTime + 0.15;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(1200, t);
+        o.frequency.linearRampToValueAtTime(1650, t + 0.22);
+        o.frequency.linearRampToValueAtTime(1350, t + 0.5);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(V.whistle, t + 0.05);
+        g.gain.linearRampToValueAtTime(0, t + 0.55);
+        o.connect(g).connect(this.master);
+        o.start(t);
+        o.stop(t + 0.6);
+        break;
+      }
       case 'caught':
-        this.tone(440, 0.12, 'square', 0.07);
-        this.tone(330, 0.16, 'square', 0.07, 0.13);
-        this.tone(220, 0.3, 'sawtooth', 0.05, 0.3, 160);
+        // 깜짝: 위로 튀는 음 + 짧은 잡음
+        this.tone(520, 0.12, 'square', V.caught, 0, 1100);
+        this.noise(0.08, 1800, 0.12, 0.02);
+        this.tone(330, 0.22, 'triangle', V.caught * 0.8, 0.14, 220);
+        break;
+      case 'step':
+        this.noise(0.05, 260, V.step);
+        break;
+      case 'tattle':
+        // 얄미운 "얼레리 꼴레리" 느낌의 두 음 반복
+        [880, 740, 880, 740].forEach((f, i) => this.tone(f, 0.1, 'square', V.tattle, i * 0.12));
+        break;
+      case 'momLine':
+        this.tone(200, 0.3, 'triangle', 0.06, 0, 260);
+        break;
+      case 'hide':
+        [660, 520, 440].forEach((f, i) => this.tone(f, 0.14, 'triangle', 0.05, i * 0.1));
+        break;
+      case 'end':
+        [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.07, i * 0.1));
         break;
       case 'gameover':
         [392, 349.23, 293.66, 220].forEach((f, i) => this.tone(f, 0.28, 'square', 0.05, i * 0.16));
-        break;
-      case 'end':
-        [784, 659.25, 523.25].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.08, i * 0.12));
         break;
       case 'newBest':
         [523.25, 587.33, 659.25, 784, 880, 1046.5].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.08, i * 0.09));

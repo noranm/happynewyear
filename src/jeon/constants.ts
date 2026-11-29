@@ -1,5 +1,9 @@
-// 엄마 몰래 전 집어먹기 — 밸런스 상수. 플레이 테스트 조정은 이 파일에서만 하면 된다.
-// 거리 단위는 화면 가로 112칸(도트) 기준, 시간은 초. (가로 칸이 적을수록 캐릭터가 크게 보인다)
+// 엄마 몰래 전 집어먹기 — 밸런스 설정. 플레이 테스트 조정은 이 파일에서만 하면 된다.
+// 거리 단위는 화면 가로 112칸(도트) 기준, 시간은 초.
+//
+// 핵심: 의심도 관리 + 전 종류 선택 + 먹는 타이밍.
+//  - 전을 먹으면 의심도가 오르고, 입을 비우고 기다리면 내려간다. 100이 되면 게임 오버.
+//  - 엄마는 불규칙한 간격으로 집중 감시를 한다. 그때 먹고 있거나 입에 전이 있으면 의심도 +30.
 
 export const COUNTDOWN_DURATION = 2.4;
 
@@ -7,11 +11,67 @@ export const WORLD = { WIDTH: 112, MID: 56 } as const;
 
 export const GAME = {
   DURATION: 60,
-  /** 끝(시간 종료·게임오버) 연출 시간 */
-  END_ANIM: 1.6,
-  /** 이만큼 들키면 게임오버 */
-  MAX_WARNINGS: 3,
+  /** 끝(성공·게임오버) 연출 시간 */
+  END_ANIM: 1.8,
 } as const;
+
+// ───────── 의심도 ─────────
+
+export const SUSPICION = {
+  MAX: 100,
+  /** 전을 먹지 않고 입이 비어 있을 때 초당 감소량 */
+  DECAY_PER_SEC: 5,
+  /** 집중 감시 중 적발 (집중 감시 1회당 최대 한 번) */
+  FOCUS_CAUGHT: 30,
+  /** 오빠의 고자질 */
+  OPPA_TATTLE: 25,
+  /** 이 시점(초)부터 게이지와 수치를 숨긴다 (내부 값은 그대로) */
+  HIDE_AT: 30,
+  /** 게이지 색: 이 값 미만 초록 / 미만 노랑 / 이상 빨강 */
+  GREEN_BELOW: 40,
+  YELLOW_BELOW: 70,
+} as const;
+
+/** 의심도에 따른 엄마의 혼잣말 (후반부 게이지가 숨겨졌을 때의 힌트) */
+export const MOM_LINES = {
+  /** 이 값 이상이면 '중간' */
+  MID: 35,
+  /** 이 값 이상이면 '높음' */
+  HIGH: 70,
+  MID_LINE: '무슨 소리가 나는데?',
+  HIGH_LINE: '아까부터 뭔가 수상한데…',
+  BUSTED_LINE: '너 전 몰래 먹었지?!',
+  /** 같은 단계에서 다시 말하기까지 최소 간격 */
+  COOLDOWN: 8,
+  /** 말풍선이 떠 있는 시간 */
+  SHOW_TIME: 2.2,
+} as const;
+
+// ───────── 전 종류 (바구니 왼쪽 → 오른쪽 순서) ─────────
+// eat: 입에 넣은 뒤 씹는 시간(빠름 0.5 · 보통 0.8 · 느림 1.15)
+// noise: 'none' 거의 없음 · 'small' 작음 · 'crunch' 바삭바삭 (효과음만 다르고, 의심도는 suspicion 값으로 통합)
+// 소리가 클수록 의심도가 많이 오르지만 점수가 높다. 느린 전은 점수 대비 의심도는 좋지만 집중 감시에 걸리기 쉽다.
+
+export type Noise = 'none' | 'small' | 'crunch';
+export interface JeonType {
+  id: string;
+  name: string;
+  eat: number;
+  noise: Noise;
+  score: number;
+  suspicion: number;
+}
+
+export const JEON_TYPES: readonly JeonType[] = [
+  { id: 'hobak', name: '애호박전', eat: 0.5, noise: 'none', score: 10, suspicion: 5 },
+  { id: 'dongtae', name: '동태전', eat: 0.8, noise: 'none', score: 20, suspicion: 8 },
+  { id: 'donggeurang', name: '동그랑땡', eat: 1.15, noise: 'small', score: 30, suspicion: 10 },
+  { id: 'kkochi', name: '꼬치전', eat: 1.15, noise: 'small', score: 40, suspicion: 12 },
+  { id: 'kimchi', name: '김치전', eat: 0.8, noise: 'crunch', score: 40, suspicion: 15 },
+  { id: 'gamja', name: '감자전', eat: 0.5, noise: 'crunch', score: 50, suspicion: 20 },
+];
+
+// ───────── 아이 · 먹기 ─────────
 
 export const KID = {
   START_X: 56,
@@ -19,131 +79,128 @@ export const KID = {
   MAX_X: 99,
   /** 좌우 이동 속도 (칸/초) */
   SPEED: 54,
-  /** 몸을 숙여 손을 뻗어 전을 입에 넣기까지 */
+  /** 몸을 숙여 전을 입에 넣기까지 (버튼을 누르고 있어야 함) */
   REACH_TIME: 0.3,
-  /** 볼이 빵빵한 채 오물오물 씹는 시간 (버튼을 떼도 계속됨) */
-  CHEW_TIME: 0.8,
-  /** 꿀꺽 삼키는 시간 */
+  /** 꿀꺽 삼키는 시간 (씹는 시간은 전 종류별 eat) */
   SWALLOW_TIME: 0.18,
-  /** 손이 닿는 거리: 가장 가까운 전을 집는다 */
-  REACH_RANGE: 19,
-  /** 들킨 뒤 놀라서 굳어 있는 시간 */
-  STUN: 1.4,
+  /** 먹기 판정 범위: 아이 중심에서 이 거리 안의 전만 먹을 수 있다 (화면 폭의 약 1/8) */
+  REACH_RANGE: 7,
+  /** 집중 감시에 걸렸을 때 깜짝 놀라 굳는 시간 */
+  STUN: 0.8,
+  /** 집중 감시를 피한 뒤 시치미 떼는 모션 길이 (조작하면 바로 풀림) */
+  SMUG_TIME: 2.4,
 } as const;
 
-/**
- * 완성된 전을 담은 둥근 대나무 소쿠리 하나 (이모 뒤, 아이 바로 앞).
- * 왼쪽엔 동그랑땡, 가운데 명태전, 오른쪽 산적이 종류별로 모여 살짝 포개져 있다.
- * 아이는 손이 닿는 가장 가까운 전을 먹는다.
- */
+/** 완성된 전을 담은 둥근 대나무 소쿠리 하나. 전은 고정 위치의 개별 객체이고, 먹으면 사라진다 (리필 없음). */
 export const BASKET = {
   CX: 56,
-  /** 소쿠리 반폭·반높이 (비스듬히 내려다본 타원) */
-  RX: 36,
-  RY: 13,
-  /** 종류별 무더기 중심 x (JEON_TYPES 순서: 동그랑땡·명태전·산적) */
-  GROUP_X: [33, 56, 79],
-  /** 무더기 하나의 반폭 */
-  GROUP_HALF: 10,
-  /** 무더기당 전 개수 */
-  PER_GROUP: 8,
-  /** 먹은 자리가 다시 채워지는 시간 (화면 연출 없이 내부 로직으로만) */
-  REFILL_TIME: 4.0,
+  RX: 42,
+  RY: 14,
+  /** 종류별 무더기 중심 x (JEON_TYPES 순서) */
+  GROUP_X: [24, 37, 50, 63, 76, 89],
+  GROUP_HALF: 4.5,
+  PER_GROUP: 5,
 } as const;
 
-/** 이모는 원작의 덩치 큰 앞자리 친구처럼 제자리에 앉아 전만 부친다 (숨을 자리는 고정) */
-export const IMO = {
-  /** 엄마보다 살짝 오른쪽 앞에 비스듬히 앉음 */
-  X: 60,
-} as const;
+// ───────── 엄마 · 집중 감시 ─────────
 
-/** 엄마 시선 판정. 화면에 그리는 시야(노란 빛)도 같은 값을 쓴다. */
-export const VIEW = {
-  /** 고개를 끝까지 돌렸을 때 시선이 아이 줄에 닿는 가로 거리 */
-  GAZE_REACH: 52,
-  /** 시선 중심에서 보이는 반폭 */
-  HALF: 44,
-  /** 이모 몸이 가려 주는 반폭 (아이 중심 기준) */
-  SHIELD_HALF: 21,
-  /** 엄마가 몸을 기울이면 이모 그림자가 반대로 밀리는 비율 */
-  PARALLAX: 0.7,
-  /** 고개를 다 돌린 직후 판정 유예 */
-  LOOK_GRACE: 0.12,
-  /** 옆을 볼 때 고개 돌리는 정도 범위 (0~1) */
-  GAZE_MIN: 0.35,
-  GAZE_MAX: 0.95,
+export const MOM = {
+  /** 프라이팬 건너편에 앉은 자리 (시선의 출발점) */
+  BASE_X: 52,
 } as const;
 
 export const MOM_POSE = {
-  LOOK_LEAN: 11,
-  GLANCE_LEAN: 3,
   FOCUS_RISE: -6,
   ANGRY_RISE: -5,
+  REACT_RISE: -3,
   LEAN_RATE: 10,
   GAZE_RATE: 9,
 } as const;
 
-/** 집중 감시: 뒤집개 멈춤 → 수상한 표정 → 상체 들기 → 왼쪽→오른쪽 훑기 → 빤히 보기 */
+/**
+ * 집중 감시: 의심도와 상관없이 불규칙한 간격으로 일어난다.
+ * 뒤집개 멈춤 → 수상한 표정 → 상체 들기 (여기까지 예고, 판정 없음) → 훑기 → 빤히 보기 (판정)
+ */
 export const FOCUS = {
-  STOP: 0.45,
-  RISE: 0.35,
-  SWEEP: 1.4,
-  STARE_MIN: 2.0,
-  STARE_MAX: 3.0,
-  /** 이 시간 동안 집중 감시가 없었으면 반드시 한 번 */
-  MAX_GAP: 16,
-  /** 시작 후 이 시간 전엔 집중 감시 없음 */
-  FIRST_AFTER: 6,
+  /** 다음 집중 감시까지 간격: 경과 시간에 따라 GAP_EARLY → GAP_LATE 로 완만하게 */
+  GAP_EARLY: [5.0, 9.0],
+  GAP_LATE: [4.2, 8.0],
+  /** 게임 시작 후 첫 감시까지 */
+  FIRST: [3.5, 6.0],
+  STOP: 0.3,
+  SUSPECT: 0.4,
+  RISE: 0.25,
+  SWEEP: 1.0,
+  STARE_MIN: 0.8,
+  STARE_MAX: 1.6,
+  /** 들켰을 때 엄마가 화내는 시간 (그동안 판정 없음) */
+  CAUGHT_REACT: 1.3,
 } as const;
 
-/** 페이크: 감시를 끝낸 척하다 다시 휙 돌아봄 */
-export const FAKE = {
-  COOK_MIN: 0.5,
-  COOK_MAX: 0.9,
-  GLANCE: 0.28,
-  LOOK: 0.9,
+// ───────── 돌발 이벤트: 오빠의 고자질 ─────────
+
+export const OPPA = {
+  /** 한 게임에 이벤트가 일어날 확률 (최대 1회) */
+  CHANCE: 0.7,
+  /** 등장 시점: 전체 시간의 이 비율 사이 무작위 */
+  AT_MIN: 0.2,
+  AT_MAX: 0.8,
+  /** 화면을 가로질러 지나가는 시간 */
+  WALK_TIME: 3.4,
+  /** 다음 집중 감시까지 이만큼 여유가 있을 때만 등장 (감시와 겹치지 않게) */
+  CLEAR_OF_FOCUS: 4.2,
+  /** 고자질할 때 멈춰서 가리키는 시간 */
+  POINT_TIME: 0.9,
+  /** 엄마가 고자질을 듣고 놀라는 시간 */
+  MOM_REACT: 1.0,
+  STEP_EVERY: 0.24,
+  LINE: '엄마! 얘 전 먹어!',
 } as const;
 
-export interface MomDifficulty {
-  t: number;
-  cookMin: number;
-  cookMax: number;
-  /** 고개 돌리기 전 눈동자가 먼저 움직이는 예고 시간 */
-  glance: number;
-  lookMin: number;
-  lookMax: number;
-  /** 전 부치기가 끝날 때 집중 감시가 뽑힐 확률 */
-  focusChance: number;
-  /** 집중 감시의 수상한 표정 시간 */
-  focusSuspect: number;
-  /** 감시가 끝난 뒤 페이크가 나올 확률 (후반부) */
-  fakeChance: number;
-}
+// ───────── 점수 ─────────
 
-// 구간 사이는 선형 보간. 시간이 갈수록 자주, 짧은 예고로, 오래 본다.
-export const MOM_CURVE: readonly MomDifficulty[] = [
-  { t: 0, cookMin: 2.4, cookMax: 3.6, glance: 0.5, lookMin: 1.0, lookMax: 1.5, focusChance: 0.15, focusSuspect: 0.65, fakeChance: 0 },
-  { t: 20, cookMin: 1.9, cookMax: 3.0, glance: 0.42, lookMin: 1.1, lookMax: 1.7, focusChance: 0.2, focusSuspect: 0.55, fakeChance: 0 },
-  { t: 40, cookMin: 1.4, cookMax: 2.4, glance: 0.34, lookMin: 1.2, lookMax: 1.9, focusChance: 0.26, focusSuspect: 0.45, fakeChance: 0.18 },
-  { t: 60, cookMin: 1.0, cookMax: 1.9, glance: 0.28, lookMin: 1.3, lookMax: 2.0, focusChance: 0.32, focusSuspect: 0.38, fakeChance: 0.28 },
-];
-
-export const MOM = {
-  /** 프라이팬 건너편, 이모보다 살짝 왼쪽에 앉음 (시선의 출발점) */
-  BASE_X: 50,
-  ANGRY_TIME: 1.6,
-  AFTER_ANGRY_COOK_BONUS: 1.2,
-  FIRST_COOK: 2.6,
-  SCOLDS: ['너 또 전 집어먹니?!', '손님 오시면 먹어!', '이모 뒤에 숨으면 모를 줄 알았어?', '아직 다 안 부쳤어!'],
-} as const;
-
-export const JEON_TYPES = [
-  { id: 'donggeurang', name: '동그랑땡' },
-  { id: 'myeongtae', name: '명태전' },
-  { id: 'sanjeok', name: '산적' },
+/** 칭호 (최종 점수 기준) */
+export const TITLES = [
+  { min: 0, name: '아기 생쥐' },
+  { min: 200, name: '꼬마 전 도둑' },
+  { min: 400, name: '날쌘 손가락' },
+  { min: 600, name: '눈치 백단' },
+  { min: 800, name: '명절 전 도둑 대장' },
+  { min: 1000, name: '전설의 전 사냥꾼' },
 ] as const;
-/** 결과 화면 표시 순서: 명태전 · 동그랑땡 · 산적 */
-export const RESULT_ORDER = [1, 0, 2] as const;
+
+// ───────── 소리 ─────────
+
+export const AUDIO = {
+  MASTER: 0.8,
+  /** 초시계: 남은 시간에 따른 째깍 간격 */
+  TICK: { NORMAL: 1.0, SPEEDUP_FROM: 20, LAST10: 0.5, LAST5: 0.25 },
+  /** 집중 감시 중 심장 박동 간격 */
+  HEARTBEAT_EVERY: 0.8,
+  VOLUME: {
+    tick: 0.05,
+    heartbeat: 0.16,
+    sizzle: 0.014,
+    bubble: 0.025,
+    crunch: 0.12,
+    nibble: 0.05,
+    swallow: 0.06,
+    success: 0.05,
+    whistle: 0.035,
+    caught: 0.07,
+    step: 0.09,
+    tattle: 0.045,
+  },
+} as const;
+
+/** 남은 시간에 따른 째깍 간격 */
+export function tickInterval(remaining: number): number {
+  const T = AUDIO.TICK;
+  if (remaining <= 5) return T.LAST5;
+  if (remaining <= 10) return T.LAST10;
+  if (remaining <= T.SPEEDUP_FROM) return T.LAST10 + ((remaining - 10) / (T.SPEEDUP_FROM - 10)) * (T.NORMAL - T.LAST10);
+  return T.NORMAL;
+}
 
 export const VIBRATION = {
   GRAB: [15],
@@ -151,7 +208,8 @@ export const VIBRATION = {
   CAUGHT: [220, 60, 120],
   GAME_OVER: [300],
   NEW_BEST: [80, 60, 80, 60, 200],
+  SUCCESS: [20, 40, 20],
 } as const;
 
 export const MAX_FRAME_DT = 0.05;
-export const STATS_KEY = 'hanok.jeon.stats.v1';
+export const STATS_KEY = 'hanok.jeon.stats.v2';

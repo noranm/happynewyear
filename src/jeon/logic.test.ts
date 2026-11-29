@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { COUNTDOWN_DURATION, FOCUS, GAME, KID, MOM, VIEW, WORLD } from './constants';
+import { COUNTDOWN_DURATION, FOCUS, GAME, JEON_TYPES, KID, MOM_LINES, OPPA, SUSPICION, WORLD, tickInterval } from './constants';
 import {
   createSim,
+  focusGap,
   formatClock,
-  isKidInView,
+  isEating,
   isMouthFull,
-  momDifficultyAt,
+  isWatching,
+  nearestSlot,
+  remainingCount,
   startGame,
   stepSim,
   type FrameInput,
@@ -19,311 +22,430 @@ const DT = 1 / 60;
 const idle: FrameInput = { eat: false, dir: 0 };
 const hold: FrameInput = { eat: true, dir: 0 };
 
+function seededRng(seed: number) {
+  let s = seed;
+  const next = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < 5; i++) next(); // 작은 씨앗의 첫 값이 0 근처로 쏠리는 것을 피함
+  return next;
+}
+
 function run(sim: Sim, seconds: number, input: (s: Sim) => FrameInput = () => idle, rng: () => number = () => 0.5) {
   const events: SimEvent[] = [];
   for (let t = 0; t < seconds - 1e-9; t += DT) events.push(...stepSim(sim, DT, input(sim), rng));
   return events;
 }
 
+/** 놀이 시작 (오빠 이벤트·집중 감시는 각 테스트에서 따로 다룬다) */
 function toPlay(): Sim {
   const sim = createSim();
   startGame(sim);
   run(sim, COUNTDOWN_DURATION + DT);
   expect(sim.phase).toBe('play');
+  sim.oppa.phase = 'none';
+  sim.mom.nextFocusIn = 999;
   return sim;
 }
 
-/** 엄마를 원하는 상태로 고정 */
 function setMom(sim: Sim, state: MomState, extra: Partial<Sim['mom']> = {}) {
-  Object.assign(sim.mom, { state, t: 0.5, duration: 999 }, extra);
+  Object.assign(sim.mom, { state, t: 0, duration: 999 }, extra);
 }
+/** 특정 종류 전 앞에 세운다 */
+function standAt(sim: Sim, type: number) {
+  const s = sim.slots.find((q) => q.type === type && q.has)!;
+  sim.kid.x = s.x;
+}
+/** 전 하나를 집어 입에 넣기까지 */
+function grabOne(sim: Sim) {
+  return run(sim, KID.REACH_TIME + 2 * DT, () => hold);
+}
+const reachableFrom = (sim: Sim, x: number) => sim.slots.filter((s) => s.has && Math.abs(s.x - x) <= KID.REACH_RANGE).length;
 
-describe('이동', () => {
-  it('버튼을 누르는 동안 계속 움직이고, 떼면 그 자리에 멈춘다 (칸 이동 아님)', () => {
-    const sim = toPlay();
-    setMom(sim, 'cook');
-    run(sim, 0.25, () => ({ eat: false, dir: 1 }));
-    const x = sim.kid.x;
-    expect(x).toBeGreaterThan(KID.START_X + 10);
-    expect(x).toBeLessThan(KID.START_X + 20); // 연속 이동: 중간 어디든 멈출 수 있음
-    run(sim, 0.5);
-    expect(sim.kid.x).toBe(x);
+describe('전 · 먹기 판정', () => {
+  it('6종류 전이 같은 종류끼리 모여 바구니 전체에 퍼져 있다', () => {
+    const sim = createSim();
+    expect(new Set(sim.slots.map((s) => s.type)).size).toBe(JEON_TYPES.length);
+    const avg = (t: number) => {
+      const xs = sim.slots.filter((s) => s.type === t).map((s) => s.x);
+      return xs.reduce((a, b) => a + b, 0) / xs.length;
+    };
+    for (let t = 1; t < JEON_TYPES.length; t++) expect(avg(t)).toBeGreaterThan(avg(t - 1));
   });
 
-  it('이동 범위를 넘지 않는다', () => {
+  it('한 자리에 머물면 손 닿는 전만 먹을 수 있고, 다른 종류를 먹으려면 움직여야 한다', () => {
     const sim = toPlay();
-    setMom(sim, 'cook');
-    run(sim, 5, () => ({ eat: false, dir: -1 }));
-    expect(sim.kid.x).toBe(KID.MIN_X);
+    sim.kid.x = WORLD.MID;
+    const can = reachableFrom(sim, sim.kid.x);
+    run(sim, 30, () => hold);
+    expect(sim.eaten).toBe(can);
+    expect(nearestSlot(sim, sim.kid.x)).toBe(-1);
+    expect(sim.byType.filter((n) => n > 0).length).toBeLessThanOrEqual(2);
+    expect(remainingCount(sim)).toBe(sim.slots.length - can);
+  });
+
+  it('먹은 자리의 전은 다시 생기지 않는다', () => {
+    const sim = toPlay();
+    standAt(sim, 0);
+    grabOne(sim);
+    const gone = sim.slots.filter((s) => !s.has);
+    expect(gone).toHaveLength(1);
+    run(sim, 10);
+    expect(sim.slots.filter((s) => !s.has)).toHaveLength(1);
+  });
+
+  it('입에 전이 있는 동안 버튼을 연타해도 새 전을 집지 않는다', () => {
+    const sim = toPlay();
+    standAt(sim, 3);
+    grabOne(sim);
+    expect(isMouthFull(sim)).toBe(true);
+    const left = remainingCount(sim);
+    let f = 0;
+    const ev = run(sim, JEON_TYPES[3].eat * 0.9, () => ({ eat: f++ % 2 === 0, dir: 0 }));
+    expect(ev.filter((e) => e === 'grab')).toHaveLength(0);
+    expect(remainingCount(sim)).toBe(left);
+  });
+
+  it('종류마다 씹는 시간과 점수가 다르다 (애호박전은 빠르고 동그랑땡은 느림)', () => {
+    const fast = toPlay();
+    standAt(fast, 0);
+    grabOne(fast);
+    run(fast, JEON_TYPES[0].eat + KID.SWALLOW_TIME + 0.05);
+    expect(fast.eaten).toBe(1);
+    expect(fast.score).toBe(JEON_TYPES[0].score);
+
+    const slow = toPlay();
+    standAt(slow, 2);
+    grabOne(slow);
+    run(slow, JEON_TYPES[0].eat + KID.SWALLOW_TIME + 0.05);
+    expect(slow.eaten).toBe(0); // 아직 씹는 중
+    run(slow, JEON_TYPES[2].eat);
+    expect(slow.eaten).toBe(1);
+    expect(slow.score).toBe(JEON_TYPES[2].score);
   });
 });
 
-describe('먹기: 집기 → 씹기 → 삼키기', () => {
-  it('집으면 볼이 빵빵해지고, 버튼을 떼도 끝까지 씹고 삼켜야 +1', () => {
-    const sim = toPlay();
-    setMom(sim, 'cook');
-    const ev = run(sim, KID.REACH_TIME + 2 * DT, () => hold);
-    expect(ev).toContain('grab');
-    expect(isMouthFull(sim)).toBe(true);
-    expect(sim.eaten).toBe(0);
-    // 손을 떼도 입안의 전은 사라지지 않는다
-    run(sim, KID.CHEW_TIME * 0.5);
-    expect(isMouthFull(sim)).toBe(true);
-    const ev2 = run(sim, KID.CHEW_TIME + KID.SWALLOW_TIME);
-    expect(ev2).toContain('swallow');
-    expect(isMouthFull(sim)).toBe(false);
-    expect(sim.eaten).toBe(1);
-  });
-
-  it('누르고 있으면 계속해서 먹는다', () => {
-    const sim = toPlay();
-    setMom(sim, 'cook');
-    run(sim, 5, () => hold);
-    expect(sim.eaten).toBeGreaterThanOrEqual(3);
-  });
-
-  it('집는 도중에 떼면 전은 그대로 남는다', () => {
-    const sim = toPlay();
-    setMom(sim, 'cook');
-    run(sim, KID.REACH_TIME * 0.5, () => hold);
-    run(sim, DT);
-    expect(sim.kid.eat).toBe('idle');
-    expect(sim.slots.every((s) => s.has)).toBe(true);
-  });
-
-  it('먹은 자리는 소쿠리에서 전이 사라지고, 먹은 종류가 기록된다', () => {
-    const sim = toPlay();
-    setMom(sim, 'cook');
-    sim.kid.x = 30;
-    run(sim, KID.REACH_TIME + KID.CHEW_TIME + KID.SWALLOW_TIME + 0.1, (s) => ((s.kid.eat === 'idle' || s.kid.eat === 'reach') && s.eaten === 0 ? hold : idle));
-    const taken = sim.slots.filter((s) => !s.has);
-    expect(taken).toHaveLength(1);
-    expect(Math.abs(taken[0].x - 30)).toBeLessThanOrEqual(KID.REACH_RANGE);
-    const expected = [0, 0, 0];
-    expected[taken[0].type] = 1;
-    expect(sim.byType).toEqual(expected);
-  });
-
-  it('소쿠리에는 세 가지 전이 섞여 있고, 어디서든 손이 닿는다', () => {
-    const sim = createSim();
-    expect(new Set(sim.slots.map((s) => s.type)).size).toBe(3);
-    for (let x = KID.MIN_X; x <= KID.MAX_X; x += 1) {
-      const sim2 = createSim();
-      sim2.kid.x = x;
-      expect(sim2.slots.some((s) => Math.abs(s.x - x) <= KID.REACH_RANGE)).toBe(true);
+describe('의심도', () => {
+  it('전을 먹는 순간 종류별 의심도가 한 번만 오른다', () => {
+    for (let t = 0; t < JEON_TYPES.length; t++) {
+      const sim = toPlay();
+      standAt(sim, t);
+      grabOne(sim);
+      expect(sim.suspicion).toBe(JEON_TYPES[t].suspicion);
+      // 씹고 삼키는 동안엔 더 오르지도, 내려가지도 않는다
+      run(sim, JEON_TYPES[t].eat * 0.8);
+      expect(sim.suspicion).toBe(JEON_TYPES[t].suspicion);
     }
   });
-});
 
-describe('일반 감시 (왼쪽·오른쪽)', () => {
-  function lookLeft(sim: Sim) {
-    setMom(sim, 'look', { side: -1, target: -0.6, gaze: -0.6, lean: -13 });
-  }
-
-  it('시야에 드러난 채 먹으면 들킨다', () => {
+  it('입을 비우고 기다리면 초당 5씩 내려가고, 0 아래로는 안 내려간다', () => {
     const sim = toPlay();
-    lookLeft(sim);
-    sim.kid.x = 20;
-    expect(isKidInView(sim)).toBe(true);
-    const ev = run(sim, DT, () => hold);
-    expect(ev).toContain('caught');
-    expect(sim.caughtCount).toBe(1);
+    sim.suspicion = 20;
+    run(sim, 2);
+    expect(sim.suspicion).toBeCloseTo(10, 0);
+    run(sim, 5);
+    expect(sim.suspicion).toBe(0);
   });
 
-  it('이모 몸 뒤에 숨으면 먹어도 들키지 않는다', () => {
+  it('먹기 버튼을 누르고 있는 동안에도 내려가지 않는다', () => {
     const sim = toPlay();
-    lookLeft(sim);
-    // 엄마가 왼쪽으로 기울면 이모가 가려 주는 자리는 오른쪽으로 밀린다
-    sim.kid.x = WORLD.MID + 8;
-    expect(isKidInView(sim)).toBe(false);
-    const ev = run(sim, 0.3, () => hold);
-    expect(ev).not.toContain('caught');
+    sim.kid.x = KID.MIN_X;
+    sim.slots.forEach((s) => (s.has = false)); // 먹을 전이 없어도
+    sim.suspicion = 30;
+    run(sim, 2, () => hold);
+    expect(sim.suspicion).toBe(30);
   });
 
-  it('보이는 곳이어도 고개 들고 입이 비어 있으면 괜찮다 (움직여도 됨)', () => {
+  it('100 이상이 되면 남은 시간과 관계없이 즉시 게임 오버, 원인이 기록된다', () => {
     const sim = toPlay();
-    lookLeft(sim);
-    sim.kid.x = 20;
-    const ev = run(sim, 0.3, () => ({ eat: false, dir: 1 }));
-    expect(ev).not.toContain('caught');
+    sim.suspicion = 95;
+    standAt(sim, 5); // 감자전 +20
+    const ev = grabOne(sim);
+    expect(ev).toContain('busted');
+    expect(sim.gameOver).toBe(true);
+    expect(sim.phase).toBe('end');
+    expect(sim.lastCause).toEqual({ kind: 'jeon', type: 5 });
+    expect(sim.mom.line).toBe(MOM_LINES.BUSTED_LINE);
+    run(sim, GAME.END_ANIM + 0.1);
+    expect(sim.phase).toBe('result');
   });
 
-  it('보고 있을 때 입안에 전이 남아 있으면 고개를 들어도 들킨다', () => {
+  it('30초부터 게이지를 숨기지만 값은 그대로 유지된다', () => {
     const sim = toPlay();
-    lookLeft(sim);
-    sim.kid.x = 20;
-    sim.kid.eat = 'chew';
-    sim.kid.mouthType = 0;
-    const ev = run(sim, DT);
-    expect(ev).toContain('caught');
+    sim.elapsed = SUSPICION.HIDE_AT - 0.05;
+    sim.suspicion = 42;
+    sim.kid.x = WORLD.MID;
+    const ev = run(sim, 0.1, () => hold);
+    expect(ev).toContain('gaugeHidden');
+    expect(sim.gaugeHidden).toBe(true);
+    expect(sim.suspicion).toBeGreaterThanOrEqual(42);
   });
 
-  it('이모는 제자리에 있다 (한 판 내내 위치가 그대로)', () => {
-    let s = 5;
-    const rng = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
+  it('의심도가 오르면 엄마가 혼잣말로 힌트를 주되 너무 자주 말하지 않는다', () => {
     const sim = toPlay();
-    const x0 = sim.imo.x;
-    run(sim, 20, () => idle, rng);
-    expect(sim.imo.x).toBe(x0);
-  });
-
-  it('엄마가 한쪽으로 기울면 이모가 가려 주는 자리는 반대쪽으로 밀린다', () => {
-    const sim = toPlay();
-    lookLeft(sim);
-    // 왼쪽을 볼 때: 이모 오른쪽 뒤는 안전, 이모 왼쪽 가장자리는 위험
-    sim.kid.x = WORLD.MID + 20;
-    expect(isKidInView(sim)).toBe(false);
-    sim.kid.x = WORLD.MID - 16;
-    expect(isKidInView(sim)).toBe(true);
+    sim.suspicion = MOM_LINES.MID + 1;
+    sim.kid.x = KID.MIN_X;
+    sim.slots.forEach((s) => (s.has = false));
+    const ev = run(sim, MOM_LINES.COOLDOWN * 0.9, () => hold); // 먹기 버튼을 눌러 의심도 유지
+    expect(ev.filter((e) => e === 'momLine')).toHaveLength(1);
+    expect(sim.mom.line === MOM_LINES.MID_LINE || sim.mom.line === '').toBe(true);
+    sim.suspicion = MOM_LINES.HIGH + 1;
+    const ev2 = run(sim, 0.2, () => hold);
+    expect(ev2.filter((e) => e === 'momLine').length).toBeLessThanOrEqual(1);
   });
 });
 
 describe('집중 감시', () => {
-  it('뒤집개 멈춤 → 수상한 표정 → 상체 들기 → 훑기 → 빤히 보기 순서로 진행', () => {
+  function watching(sim: Sim) {
+    setMom(sim, 'focusStare', { duration: 1.2, focusCaught: false });
+  }
+
+  it('예고(멈춤 → 수상한 표정 → 상체 들기) 뒤에 판정이 시작된다', () => {
     const sim = toPlay();
-    sim.elapsed = 10;
-    sim.mom.sinceFocus = FOCUS.MAX_GAP;
-    setMom(sim, 'cook', { t: 0, duration: 0.01 });
+    sim.mom.nextFocusIn = 0.01;
     const seen: MomState[] = [];
-    for (let i = 0; i < 60 * 8; i++) {
+    for (let i = 0; i < 60 * 6; i++) {
       stepSim(sim, DT, idle, () => 0.5);
       if (seen[seen.length - 1] !== sim.mom.state) seen.push(sim.mom.state);
     }
     expect(seen.slice(0, 6)).toEqual(['focusStop', 'focusSuspect', 'focusRise', 'focusSweep', 'focusStare', 'cook']);
   });
 
-  it('이모 뒤에 숨어 있어도 움직이면 들킨다', () => {
+  it('판정 중 입에 전이 있으면 +30, 집중 감시 1회당 한 번만', () => {
     const sim = toPlay();
-    setMom(sim, 'focusStare');
-    sim.kid.x = WORLD.MID;
-    const ev = run(sim, DT, () => ({ eat: false, dir: 1 }));
-    expect(ev).toContain('caught');
+    standAt(sim, 2);
+    grabOne(sim);
+    const base = sim.suspicion;
+    watching(sim);
+    const ev = run(sim, 1.0, () => hold);
+    expect(ev.filter((e) => e === 'caught')).toHaveLength(1);
+    expect(sim.suspicion).toBe(base + SUSPICION.FOCUS_CAUGHT);
+    expect(sim.phase).toBe('play'); // 걸렸다고 바로 끝나지 않음
   });
 
-  it('이모 뒤에 숨어 있어도 고개를 숙이면 들킨다', () => {
+  it('판정 중 먹기 버튼을 누르면(먹는 중) 걸린다', () => {
     const sim = toPlay();
-    setMom(sim, 'focusStare');
-    sim.kid.x = WORLD.MID;
+    watching(sim);
     expect(run(sim, DT, () => hold)).toContain('caught');
   });
 
-  it('훑는 동안엔 시선이 지나가는 곳만 보인다 (이모는 못 가려 줌)', () => {
+  it('먹지 않고 입도 비어 있으면 성공 → 시치미 모션 + 성공 연출 (1회당 한 번), 의심도는 그대로', () => {
     const sim = toPlay();
-    // 훑기 초반: 시선이 왼쪽 끝 → 오른쪽 끝에 있는 아이는 아직 안 보임
-    setMom(sim, 'focusSweep', { t: 0, duration: FOCUS.SWEEP, gaze: -1, lean: -5, rise: -9 });
-    sim.kid.x = KID.MAX_X;
-    expect(run(sim, DT, () => hold)).not.toContain('caught');
-    // 시선이 이모 뒤(가운데)를 지나갈 땐 숨어 있어도 보인다
-    const sim2 = toPlay();
-    setMom(sim2, 'focusSweep', { t: FOCUS.SWEEP / 2, duration: FOCUS.SWEEP, gaze: 0, lean: 0, rise: -9 });
-    sim2.kid.x = WORLD.MID;
-    expect(run(sim2, DT, () => hold)).toContain('caught');
+    sim.suspicion = 50;
+    watching(sim);
+    const ev = run(sim, 1.5, () => idle, () => 0.1);
+    expect(ev.filter((e) => e === 'focusClear')).toHaveLength(1);
+    expect(sim.kid.smug).not.toBeNull();
+    expect(sim.suspicion).toBeGreaterThan(40); // 초기화하지 않음 (기다린 만큼 자연 감소만)
   });
 
-  it('고개 들고 가만히, 입이 비어 있으면 무사하다', () => {
+  it('시치미 중 조작하면 즉시 풀리고, 이동이 늦어지지 않는다', () => {
     const sim = toPlay();
-    setMom(sim, 'focusStare');
-    expect(run(sim, 1)).not.toContain('caught');
+    sim.kid.smug = 'whistle';
+    const x0 = sim.kid.x;
+    stepSim(sim, DT, { eat: false, dir: 1 });
+    expect(sim.kid.smug).toBeNull();
+    expect(sim.kid.x).toBeGreaterThan(x0);
   });
 
-  it('예고(멈춤·수상한 표정) 동안은 판정하지 않아 삼킬 시간이 있다', () => {
-    const sim = toPlay();
-    setMom(sim, 'focusSuspect');
-    sim.kid.eat = 'chew';
-    sim.kid.mouthType = 1;
-    expect(run(sim, 0.3)).not.toContain('caught');
+  it('집중 감시는 의심도와 상관없이 불규칙한 간격으로 일어난다', () => {
+    const gaps = new Set<number>();
+    for (let i = 0; i < 20; i++) gaps.add(Math.round(focusGap(10, seededRng(i + 3)) * 10));
+    expect(gaps.size).toBeGreaterThan(8);
+    for (const susp of [0, 90]) {
+      const sim = toPlay();
+      sim.mom.nextFocusIn = 2;
+      sim.suspicion = susp;
+      sim.kid.x = KID.MIN_X;
+      const ev = run(sim, 2.2, () => idle);
+      expect(ev).toContain('focus');
+    }
+  });
+
+  it('한 판 동안 감시는 대응할 수 있을 만큼만 (약 5~11회) 일어난다', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const sim = createSim();
+      startGame(sim);
+      run(sim, COUNTDOWN_DURATION + DT);
+      sim.oppa.phase = 'none';
+      const ev = run(sim, GAME.DURATION, () => idle, seededRng(seed));
+      const n = ev.filter((e) => e === 'focus').length;
+      expect(n).toBeGreaterThanOrEqual(5);
+      expect(n).toBeLessThanOrEqual(11);
+    }
   });
 });
 
-describe('경고·종료', () => {
-  it('3번 들키면 게임오버 → 결과', () => {
-    const sim = toPlay();
-    for (let i = 0; i < GAME.MAX_WARNINGS; i++) {
-      setMom(sim, 'focusStare');
-      sim.kid.stun = 0;
-      run(sim, DT, () => hold);
-    }
-    expect(sim.caughtCount).toBe(3);
-    expect(sim.gameOver).toBe(true);
-    expect(sim.phase).toBe('end');
-    run(sim, GAME.END_ANIM + 0.1);
-    expect(sim.phase).toBe('result');
-  });
-
-  it('들킨 뒤 화내는 동안엔 중복으로 들키지 않는다', () => {
-    const sim = toPlay();
-    setMom(sim, 'focusStare');
-    run(sim, MOM.ANGRY_TIME * 0.8, () => hold);
-    expect(sim.caughtCount).toBe(1);
-  });
-
-  it('60초가 지나면 끝난다', () => {
-    const sim = toPlay();
-    const ev = run(sim, GAME.DURATION + GAME.END_ANIM + 0.1);
-    expect(ev).toContain('end');
-    expect(sim.phase).toBe('result');
-  });
-
-  it('재시작하면 모든 상태가 초기화된다', () => {
-    const sim = toPlay();
-    sim.eaten = 9;
-    sim.caughtCount = 2;
-    sim.kid.x = 20;
+describe('오빠의 고자질', () => {
+  function playOppa(seed: number, input: (s: Sim) => FrameInput) {
+    const sim = createSim();
     startGame(sim);
-    expect(sim.eaten).toBe(0);
-    expect(sim.caughtCount).toBe(0);
-    expect(sim.kid.x).toBe(KID.START_X);
+    run(sim, COUNTDOWN_DURATION + DT);
+    const rng = seededRng(seed);
+    const log: { e: SimEvent; mom: MomState; t: number }[] = [];
+    for (let t = 0; t < GAME.DURATION + 1 && sim.phase === 'play'; t += DT) {
+      const watchingBefore = sim.mom.state;
+      for (const e of stepSim(sim, DT, input(sim), rng)) log.push({ e, mom: watchingBefore, t: sim.elapsed });
+    }
+    return { sim, log };
+  }
+
+  it('약 70%의 게임에서 최대 1회만 일어난다', () => {
+    let happened = 0;
+    const N = 200;
+    for (let seed = 1; seed <= N; seed++) {
+      const { log } = playOppa(seed * 13, () => idle);
+      const n = log.filter((l) => l.e === 'oppaEnter').length;
+      expect(n).toBeLessThanOrEqual(1);
+      happened += n;
+    }
+    expect(happened / N).toBeGreaterThan(0.6);
+    expect(happened / N).toBeLessThan(0.8);
   });
 
-  it('멈춤 중엔 시간이 흐르지 않는다', () => {
+  it('집중 감시와 겹치지 않는다', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const { sim, log } = playOppa(seed * 7, () => idle);
+      const enter = log.find((l) => l.e === 'oppaEnter');
+      if (!enter) continue;
+      expect(enter.mom).toBe('cook');
+      // 오빠가 걷는 동안 집중 감시가 시작되지 않음
+      const start = enter.t;
+      const focusDuring = log.filter((l) => l.e === 'focus' && l.t > start && l.t < start + OPPA.WALK_TIME + OPPA.POINT_TIME);
+      expect(focusDuring).toHaveLength(0);
+      expect(sim.oppa.phase === 'done' || sim.oppa.phase === 'walk' || sim.oppa.phase === 'point').toBe(true);
+    }
+  });
+
+  it('먹고 있지 않으면 그냥 지나가고, 먹고 있으면 고자질해 +25 (그것만으로 탈락하지 않음)', () => {
+    const quiet = toPlay();
+    quiet.oppa = { phase: 'wait', at: 0, x: -20, dir: 1, t: 0, stepT: 0, tattled: false };
+    quiet.mom.nextFocusIn = 99;
+    const ev1 = run(quiet, OPPA.WALK_TIME + 1, () => idle);
+    expect(ev1).toContain('oppaEnter');
+    expect(ev1).not.toContain('tattle');
+    expect(quiet.oppa.phase).toBe('done');
+
+    const greedy = toPlay();
+    greedy.oppa = { phase: 'wait', at: 0, x: -20, dir: 1, t: 0, stepT: 0, tattled: false };
+    greedy.mom.nextFocusIn = 99;
+    greedy.kid.x = KID.MIN_X;
+    greedy.slots.forEach((s) => (s.has = false));
+    const ev2 = run(greedy, OPPA.WALK_TIME + OPPA.POINT_TIME + 1, () => hold);
+    expect(ev2.filter((e) => e === 'tattle')).toHaveLength(1);
+    expect(greedy.suspicion).toBe(SUSPICION.OPPA_TATTLE);
+    expect(greedy.gameOver).toBe(false);
+    expect(greedy.lastCause).toEqual({ kind: 'oppa' });
+  });
+});
+
+describe('종료 · 재시작 · 밸런스', () => {
+  /** 의심도를 보며 먹는 플레이어 흉내: 감시 예고가 보이면 멈추고, 의심도가 높으면 쉰다 */
+  function careful(limit: number) {
+    return (s: Sim): FrameInput => {
+      const m = s.mom.state;
+      if (m !== 'cook') return idle;
+      if (isEating(s) && s.kid.eat !== 'reach') return idle;
+      if (s.suspicion > limit) return idle;
+      let best = -1;
+      let bestD = Infinity;
+      s.slots.forEach((q, i) => {
+        const d = Math.abs(q.x - s.kid.x);
+        if (q.has && d < bestD) {
+          best = i;
+          bestD = d;
+        }
+      });
+      if (best < 0) return idle;
+      const d = s.slots[best].x - s.kid.x;
+      return Math.abs(d) > KID.REACH_RANGE - 2 ? { eat: false, dir: Math.sign(d) } : hold;
+    };
+  }
+  function playFull(seed: number, input: (s: Sim) => FrameInput) {
+    const sim = createSim();
+    startGame(sim);
+    run(sim, COUNTDOWN_DURATION + DT);
+    run(sim, GAME.DURATION + 0.5, input, seededRng(seed));
+    return sim;
+  }
+
+  it('60초를 버티면 성공, 결과에 개수·종류별·점수가 남는다', () => {
+    const sim = playFull(5, careful(55));
+    expect(sim.cleared).toBe(true);
+    expect(sim.eaten).toBe(sim.byType.reduce((a, b) => a + b, 0));
+    expect(sim.score).toBe(sim.byType.reduce((a, n, i) => a + n * JEON_TYPES[i].score, 0));
+  });
+
+  it('쉬지 않고 계속 먹기만 하면 의심도 100으로 실패한다', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const sim = playFull(seed, careful(999));
+      expect(sim.gameOver).toBe(true);
+    }
+  });
+
+  it('의심도를 관리하며 먹으면 대부분 성공하고 점수도 꽤 난다', () => {
+    let ok = 0;
+    let score = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const sim = playFull(seed * 17, careful(55));
+      if (sim.cleared) ok++;
+      score += sim.score;
+    }
+    expect(ok).toBeGreaterThanOrEqual(10);
+    expect(score / 12).toBeGreaterThanOrEqual(300);
+  });
+
+  it('끝난 뒤에는 모든 이벤트·타이머가 멈춘다', () => {
+    const sim = playFull(3, careful(55));
+    run(sim, GAME.END_ANIM + 0.2);
+    expect(sim.phase).toBe('result');
+    const e0 = sim.elapsed;
+    const ev = run(sim, 5, () => hold);
+    expect(ev).toHaveLength(0);
+    expect(sim.elapsed).toBe(e0);
+  });
+
+  it('재시작하면 의심도·감시·입 안·점수·타이머·돌발 이벤트가 모두 초기화된다', () => {
     const sim = toPlay();
-    sim.paused = true;
-    run(sim, 5);
+    standAt(sim, 2);
+    grabOne(sim);
+    sim.suspicion = 77;
+    sim.score = 120;
+    sim.gaugeHidden = true;
+    sim.oppa.phase = 'done';
+    setMom(sim, 'focusStare', { focusCaught: true });
+    startGame(sim);
+    expect(sim.suspicion).toBe(0);
+    expect(sim.score).toBe(0);
+    expect(isMouthFull(sim)).toBe(false);
+    expect(sim.gaugeHidden).toBe(false);
+    expect(sim.oppa.phase).toBe('wait');
+    expect(sim.oppa.at).toBe(-1);
+    expect(sim.mom.state).toBe('cook');
+    expect(isWatching(sim)).toBe(false);
     expect(sim.elapsed).toBe(0);
   });
 
-  it('후반으로 갈수록 엄마가 자주 보고, 페이크가 생긴다', () => {
-    expect(momDifficultyAt(60).cookMax).toBeLessThan(momDifficultyAt(0).cookMax);
-    expect(momDifficultyAt(0).fakeChance).toBe(0);
-    expect(momDifficultyAt(55).fakeChance).toBeGreaterThan(0);
+  it('멈춤 중엔 시간·의심도·감시가 모두 멈춘다', () => {
+    const sim = toPlay();
+    sim.suspicion = 40;
+    sim.paused = true;
+    expect(run(sim, 5)).toHaveLength(0);
+    expect(sim.suspicion).toBe(40);
+    expect(sim.elapsed).toBe(0);
   });
 
-  it('남은 시간 표기와 칭호', () => {
+  it('째깍 간격: 평소 1초, 마지막 10초 0.5초, 마지막 5초 0.25초', () => {
+    expect(tickInterval(40)).toBe(1);
+    expect(tickInterval(8)).toBe(0.5);
+    expect(tickInterval(3)).toBe(0.25);
+  });
+
+  it('남은 시간 표기와 점수 칭호', () => {
     expect(formatClock(60)).toBe('00:60');
-    expect(formatClock(0)).toBe('00:00');
-    const r = applyGame({ ...createStats(), best: 12 }, { eaten: 21, byType: [7, 7, 7], caughtCount: 2, gameOver: false });
+    const r = applyGame({ ...createStats(), best: 100 }, { score: 450, eaten: 14, byType: [3, 3, 2, 2, 2, 2], cleared: true, lastCause: null, suspicion: 20 });
     expect(r.isNewBest).toBe(true);
-    expect(r.title).toEqual(titleFor(21));
+    expect(r.title).toEqual(titleFor(450));
   });
 });
 
-describe('한 판 시뮬레이션', () => {
-  it('아무 생각 없이 계속 먹기만 하면 결국 3번 들킨다', () => {
-    let s = 3;
-    const rng = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-    const sim = toPlay();
-    run(sim, GAME.DURATION, () => hold, rng);
-    expect(sim.gameOver).toBe(true);
-  });
-
-  it('엄마를 보고 피하는 간단한 자동 조작은 끝까지 버틴다', () => {
-    let s = 11;
-    const rng = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-    const sim = toPlay();
-    const smart = (x: Sim): FrameInput => {
-      const st = x.mom.state;
-      if (st === 'cook' || st === 'angry') return { eat: true, dir: 0 };
-      if (st === 'glance' || st === 'look') {
-        // 이모 그림자(엄마 반대쪽)로 이동, 먹지 않음
-        const eyeX = MOM.BASE_X + x.mom.lean;
-        const shield = x.imo.x + (x.imo.x - eyeX) * VIEW.PARALLAX;
-        const d = shield - x.kid.x;
-        return { eat: false, dir: Math.abs(d) > 4 ? Math.sign(d) : 0 };
-      }
-      return { eat: false, dir: 0 }; // 집중 감시: 가만히
-    };
-    run(sim, GAME.DURATION, smart, rng);
-    expect(sim.caughtCount).toBeLessThan(GAME.MAX_WARNINGS);
-    expect(sim.eaten).toBeGreaterThan(8);
-  });
-});
+// 기준 시점 상수가 실제로 쓰이는지 확인용
+void FOCUS;

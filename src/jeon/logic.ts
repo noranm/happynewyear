@@ -1,40 +1,52 @@
 // 게임 규칙. 화면·입력과 분리된 순수 상태 기계라 테스트로 검증할 수 있다.
 //
-// 핵심 루프: 이모 등 뒤에서 좌우로 움직이며 → 몸을 숙여 전을 집고 → 볼 빵빵하게 씹고 → 삼키면 +1.
-// 엄마는 평소 프라이팬을 보다가 왼쪽·오른쪽을 살피고(이모 몸 뒤로 피하면 됨),
-// 가끔 상체를 들어 전체를 훑는 집중 감시를 한다(가만히, 고개 들고, 입 비우고 있어야 함).
+// 핵심: 의심도 관리 + 전 종류 선택 + 먹는 타이밍
+//  - 바구니의 전은 고정 위치의 개별 객체. 손 닿는 범위의 전만 먹을 수 있고, 먹으면 사라진다 (리필 없음).
+//  - 전을 입에 넣는 순간 그 종류의 의심도가 한 번 오른다. 입을 비우고 기다리면 초당 내려간다.
+//  - 엄마는 불규칙한 간격으로 집중 감시를 한다 (의심도와 무관). 판정 중 먹고 있거나 입에 전이 있으면 +30 (1회당 한 번).
+//  - 오빠가 (게임의 70%에서) 한 번 지나가며, 그때 먹고 있으면 고자질한다 (+25).
+//  - 의심도 100 이상이면 즉시 게임 오버, 60초를 버티면 성공.
 
 import {
   COUNTDOWN_DURATION,
-  FAKE,
   FOCUS,
   GAME,
-  IMO,
+  JEON_TYPES,
   KID,
   MAX_FRAME_DT,
   MOM,
-  MOM_CURVE,
+  MOM_LINES,
   MOM_POSE,
   BASKET,
-  VIEW,
+  OPPA,
+  AUDIO,
+  SUSPICION,
   WORLD,
-  type MomDifficulty,
+  tickInterval,
 } from './constants';
 
 export type Phase = 'idle' | 'countdown' | 'play' | 'end' | 'result';
 
 export type MomState =
-  | 'cook' // 프라이팬을 보며 전 부치기
-  | 'glance' // 눈동자가 먼저 한쪽으로 (예고)
-  | 'look' // 고개·상체를 돌려 한쪽을 봄
-  | 'focusStop' // 집중 감시 1: 뒤집개를 멈춤
-  | 'focusSuspect' // 2: 수상한 표정
-  | 'focusRise' // 3: 상체를 들어 이모 너머로
-  | 'focusSweep' // 4: 왼쪽부터 오른쪽까지 훑음
-  | 'focusStare' // 5: 빤히 감시
-  | 'angry';
+  | 'cook' // 일반 상태: 전 부치기 (먹을 수 있지만 의심도는 오른다)
+  | 'react' // 오빠의 고자질에 놀람 (판정 없음)
+  | 'focusStop' // 집중 감시 예고 1: 뒤집개를 멈춤
+  | 'focusSuspect' // 예고 2: 수상한 표정
+  | 'focusRise' // 예고 3: 상체를 듦
+  | 'focusSweep' // 판정: 방을 훑어봄
+  | 'focusStare' // 판정: 빤히 봄
+  | 'angry'; // 집중 감시에 걸림 / 게임 오버
 
 export type EatState = 'idle' | 'reach' | 'chew' | 'swallow';
+
+/** 집중 감시를 피한 뒤의 시치미 모션 */
+export const SMUG_POSES = ['whistle', 'lookUp', 'scratch', 'handsBack', 'toeTap'] as const;
+export type SmugPose = (typeof SMUG_POSES)[number];
+
+export type OppaPhase = 'none' | 'wait' | 'walk' | 'point' | 'done';
+
+/** 마지막으로 의심도를 올린 원인 (실패 연출용) */
+export type Cause = { kind: 'jeon'; type: number } | { kind: 'focus' } | { kind: 'oppa' } | null;
 
 export interface FrameInput {
   /** 전 먹기 버튼을 누르고 있는가 (누르는 동안 고개를 숙임) */
@@ -46,15 +58,25 @@ export interface FrameInput {
 export type SimEvent =
   | 'countdownTick'
   | 'start'
+  | 'clockTick'
+  | 'heartbeat'
   | 'grab'
   | 'swallow'
-  | 'glance'
-  | 'look'
   | 'focus'
+  | 'focusClear'
+  | 'whistle'
   | 'caught'
+  | 'momLine'
+  | 'gaugeHidden'
+  | 'oppaEnter'
+  | 'step'
+  | 'tattle'
+  | 'busted'
+  | 'cleared'
   | 'end'
   | 'result';
 
+/** 바구니 속 전 하나 (고정 위치) */
 export interface Slot {
   /** 전 종류 (JEON_TYPES 순서) */
   type: number;
@@ -63,8 +85,8 @@ export interface Slot {
   dy: number;
   /** 모양 변주 (뒤집기·기울기 조합, 그리기용) */
   variant: number;
+  /** 아직 바구니에 있는가 (먹으면 false, 다시 채워지지 않음) */
   has: boolean;
-  t: number;
 }
 
 export interface Sim {
@@ -73,6 +95,15 @@ export interface Sim {
   clock: number;
   phaseTime: number;
   elapsed: number;
+  /** 초시계 째깍 / 심장 박동 타이머 */
+  tickT: number;
+  beatT: number;
+
+  /** 엄마의 의심도 0~100 */
+  suspicion: number;
+  /** 후반부: 게이지를 숨겼는가 (내부 값은 그대로) */
+  gaugeHidden: boolean;
+  lastCause: Cause;
 
   kid: {
     x: number;
@@ -86,31 +117,48 @@ export interface Sim {
     chew: number;
     mouthType: number;
     stun: number;
+    /** 시치미 모션 (조작하면 즉시 해제) */
+    smug: SmugPose | null;
+    smugT: number;
   };
   slots: Slot[];
-  imo: { x: number };
   mom: {
     state: MomState;
     t: number;
     duration: number;
-    /** 이번에 살피는 쪽 -1 왼쪽 / +1 오른쪽 */
-    side: number;
-    /** 이번 고개 돌림의 목표 (-1~1) */
-    target: number;
+    /** 다음 집중 감시까지 남은 시간 (엄마가 전을 부칠 때만 줄어듦) */
+    nextFocusIn: number;
+    /** 이번 집중 감시에서 이미 적발했는가 (+30은 1회당 한 번) */
+    focusCaught: boolean;
     lean: number;
     rise: number;
     /** 현재 시선 (-1 왼쪽 끝 ~ 0 정면 ~ 1 오른쪽 끝) */
     gaze: number;
-    fake: boolean;
-    sinceFocus: number;
-    scold: string;
+    /** 혼잣말 말풍선 */
+    line: string;
+    lineT: number;
+    /** 마지막으로 말한 의심 단계 (0 낮음 · 1 중간 · 2 높음) 와 그 뒤 경과 */
+    lineLevel: number;
+    lineCooldown: number;
   };
-  /** 엄마가 보는 중이고 아이가 시야에 드러나 있음 (땀방울 연출용) */
-  exposed: boolean;
+  oppa: {
+    phase: OppaPhase;
+    /** 등장 예정 시각 (경과 초). 첫 놀이 프레임에 정한다 */
+    at: number;
+    x: number;
+    /** 걷는 방향 +1 오른쪽 / -1 왼쪽 */
+    dir: number;
+    t: number;
+    stepT: number;
+    tattled: boolean;
+  };
   eaten: number;
   byType: number[];
-  caughtCount: number;
+  score: number;
+  /** 의심도 100으로 끝남 */
   gameOver: boolean;
+  /** 60초를 버텨 성공 */
+  cleared: boolean;
 }
 
 export type Rng = () => number;
@@ -122,7 +170,7 @@ const seeded = (n: number) => {
 };
 
 /**
- * 소쿠리에 같은 종류끼리 모아 담는다: 왼쪽 동그랑땡 · 가운데 명태전 · 오른쪽 산적.
+ * 소쿠리에 같은 종류끼리 모아 담는다 (왼쪽 → 오른쪽으로 종류별 무더기).
  * 사람이 하나씩 올려놓은 것처럼 위치·모양이 조금씩 다르고 살짝 포개진다.
  */
 function createSlots(): Slot[] {
@@ -130,17 +178,16 @@ function createSlots(): Slot[] {
   let seed = 1;
   BASKET.GROUP_X.forEach((gx, type) => {
     let placed = 0;
-    while (placed < BASKET.PER_GROUP) {
+    let tries = 0;
+    while (placed < BASKET.PER_GROUP && tries++ < 500) {
       const x = gx + (seeded(seed++) * 2 - 1) * BASKET.GROUP_HALF;
       const dy = (seeded(seed++) * 2 - 1) * (BASKET.RY - 5);
-      // 소쿠리 안쪽(키친타월 위)에만
-      const inside = ((x - BASKET.CX) / (BASKET.RX - 7)) ** 2 + (dy / (BASKET.RY - 4)) ** 2 <= 1;
+      const inside = ((x - BASKET.CX) / (BASKET.RX - 6)) ** 2 + (dy / (BASKET.RY - 4)) ** 2 <= 1;
       if (!inside) continue;
-      slots.push({ type, x: Math.round(x), dy: Math.round(dy), variant: Math.floor(seeded(seed++) * 6), has: true, t: 0 });
+      slots.push({ type, x: Math.round(x), dy: Math.round(dy), variant: Math.floor(seeded(seed++) * 6), has: true });
       placed++;
     }
   });
-  // 뒤쪽부터 그리도록 정렬
   return slots.sort((a, b) => a.dy - b.dy);
 }
 
@@ -151,18 +198,24 @@ export function createSim(): Sim {
     clock: 0,
     phaseTime: 0,
     elapsed: 0,
-    kid: { x: KID.START_X, moving: false, headDown: false, eat: 'idle', reach: 0, slot: -1, chew: 0, mouthType: -1, stun: 0 },
+    tickT: 0,
+    beatT: 0,
+    suspicion: 0,
+    gaugeHidden: false,
+    lastCause: null,
+    kid: { x: KID.START_X, moving: false, headDown: false, eat: 'idle', reach: 0, slot: -1, chew: 0, mouthType: -1, stun: 0, smug: null, smugT: 0 },
     slots: createSlots(),
-    imo: { x: IMO.X },
-    mom: { state: 'cook', t: 0, duration: MOM.FIRST_COOK, side: -1, target: 0, lean: 0, rise: 0, gaze: 0, fake: false, sinceFocus: 0, scold: '' },
-    exposed: false,
+    mom: { state: 'cook', t: 0, duration: 999, nextFocusIn: -1, focusCaught: false, lean: 0, rise: 0, gaze: 0, line: '', lineT: 0, lineLevel: 0, lineCooldown: 0 },
+    oppa: { phase: 'wait', at: -1, x: -20, dir: 1, t: 0, stepT: 0, tattled: false },
     eaten: 0,
-    byType: [0, 0, 0],
-    caughtCount: 0,
+    byType: JEON_TYPES.map(() => 0),
+    score: 0,
     gameOver: false,
+    cleared: false,
   };
 }
 
+/** 새 판 시작: 의심도·감시·입 안·점수·타이머·돌발 이벤트 등 모든 상태를 초기화 */
 export function startGame(sim: Sim) {
   const clock = sim.clock;
   Object.assign(sim, createSim(), { phase: 'countdown', clock });
@@ -176,56 +229,41 @@ export function resetToIdle(sim: Sim) {
 export const isActivePhase = (p: Phase) => p === 'countdown' || p === 'play';
 export const isFocus = (s: MomState) => s === 'focusStop' || s === 'focusSuspect' || s === 'focusRise' || s === 'focusSweep' || s === 'focusStare';
 export const isMouthFull = (sim: Sim) => sim.kid.eat === 'chew' || sim.kid.eat === 'swallow';
+/** 먹고 있는 중 (고개 숙여 집는 중이거나 입에 전이 있음) */
+export const isEating = (sim: Sim) => sim.kid.headDown || isMouthFull(sim);
+export const remainingCount = (sim: Sim) => sim.slots.filter((s) => s.has).length;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const approach = (v: number, target: number, rate: number, dt: number) => v + (target - v) * Math.min(1, rate * dt);
 
-export function momDifficultyAt(t: number): MomDifficulty {
-  const c = MOM_CURVE;
-  if (t <= c[0].t) return c[0];
-  for (let i = 0; i < c.length - 1; i++) {
-    const a = c[i];
-    const b = c[i + 1];
-    if (t <= b.t) {
-      const k = (t - a.t) / (b.t - a.t);
-      const out = { t } as MomDifficulty;
-      for (const key of Object.keys(a) as (keyof MomDifficulty)[]) if (key !== 't') out[key] = lerp(a[key], b[key], k);
-      return out;
-    }
-  }
-  return c[c.length - 1];
-}
-
-/** 지금 엄마가 들킴 판정을 하는 중인가 */
+/** 엄마가 지금 집중 감시 판정을 하는 중인가 (예고 단계는 제외) */
 export function isWatching(sim: Sim): boolean {
-  const m = sim.mom;
-  return (m.state === 'look' && m.t >= VIEW.LOOK_GRACE) || m.state === 'focusSweep' || m.state === 'focusStare';
+  return sim.mom.state === 'focusSweep' || sim.mom.state === 'focusStare';
 }
 
-/**
- * 일반 감시: 시선 방향 근처이고, 이모 몸이 가리지 않으면 보인다.
- * 엄마가 몸을 한쪽으로 기울이면 이모가 가려 주는 자리는 반대쪽으로 밀린다.
- */
-export function isKidInView(sim: Sim): boolean {
-  const v = viewGeometry(sim);
-  if (Math.abs(sim.kid.x - v.gazeX) > VIEW.HALF) return false;
-  return Math.abs(sim.kid.x - v.shieldC) > VIEW.SHIELD_HALF;
+/** 다음 집중 감시까지의 간격: 시간이 갈수록 완만하게 짧아진다 */
+export function focusGap(elapsed: number, rng: Rng): number {
+  const k = clamp(elapsed / GAME.DURATION, 0, 1);
+  const lo = lerp(FOCUS.GAP_EARLY[0], FOCUS.GAP_LATE[0], k);
+  const hi = lerp(FOCUS.GAP_EARLY[1], FOCUS.GAP_LATE[1], k);
+  return lerp(lo, hi, rng());
 }
 
-/** 엄마 시야 도형 (아이 줄 기준 가로 좌표). 판정과 화면 표시가 같은 값을 쓴다. */
-export function viewGeometry(sim: Sim) {
-  const m = sim.mom;
-  const eyeX = MOM.BASE_X + m.lean;
-  const gazeX = eyeX + m.gaze * VIEW.GAZE_REACH;
-  const shieldC = sim.imo.x + (sim.imo.x - eyeX) * VIEW.PARALLAX;
-  return { eyeX, gazeX, shieldC };
-}
+/** 의심도 단계: 0 낮음 · 1 중간 · 2 높음 */
+export const suspicionLevel = (v: number) => (v >= MOM_LINES.HIGH ? 2 : v >= MOM_LINES.MID ? 1 : 0);
 
-/** 집중 감시 중 보이는가: 훑는 동안은 시선이 지나가는 곳, 빤히 볼 땐 전부 (이모가 못 가려 줌) */
-export function isKidInFocusView(sim: Sim): boolean {
-  if (sim.mom.state === 'focusStare') return true;
-  return Math.abs(sim.kid.x - viewGeometry(sim).gazeX) <= VIEW.HALF;
+/** 의심도를 올린다. 100 이상이면 그 자리에서 게임 오버 */
+function addSuspicion(sim: Sim, amount: number, cause: Cause, events: SimEvent[]) {
+  sim.suspicion = clamp(sim.suspicion + amount, 0, SUSPICION.MAX);
+  sim.lastCause = cause;
+  if (sim.suspicion >= SUSPICION.MAX && !sim.gameOver) {
+    sim.gameOver = true;
+    sim.mom.line = MOM_LINES.BUSTED_LINE;
+    sim.mom.lineT = 99;
+    setMom(sim, 'angry', 99);
+    events.push('busted');
+  }
 }
 
 function setMom(sim: Sim, state: MomState, duration: number) {
@@ -234,51 +272,44 @@ function setMom(sim: Sim, state: MomState, duration: number) {
   sim.mom.duration = duration;
 }
 
-function endWatch(sim: Sim, d: MomDifficulty, rng: Rng) {
-  const m = sim.mom;
-  const wasFake = m.fake;
-  m.fake = false;
-  if (!wasFake && rng() < d.fakeChance) {
-    // 다 본 척 프라이팬으로 돌아갔다가 곧 다시 돌아봄
-    m.fake = true;
-    setMom(sim, 'cook', lerp(FAKE.COOK_MIN, FAKE.COOK_MAX, rng()));
-  } else {
-    setMom(sim, 'cook', lerp(d.cookMin, d.cookMax, rng()));
+function startFocus(sim: Sim, events: SimEvent[]) {
+  sim.mom.focusCaught = false;
+  sim.beatT = AUDIO.HEARTBEAT_EVERY;
+  setMom(sim, 'focusStop', FOCUS.STOP);
+  events.push('focus');
+}
+
+/** 집중 감시가 적발 없이 끝남 → 성공 연출 (1회당 한 번). 의심도는 초기화하지 않는다 */
+function endFocus(sim: Sim, rng: Rng, events: SimEvent[]) {
+  const k = sim.kid;
+  if (!sim.mom.focusCaught && k.stun === 0 && !isEating(sim)) {
+    k.smug = SMUG_POSES[Math.min(SMUG_POSES.length - 1, Math.floor(rng() * SMUG_POSES.length))];
+    k.smugT = 0;
+    events.push('focusClear');
+    if (k.smug === 'whistle') events.push('whistle');
   }
+  setMom(sim, 'cook', 999);
+  sim.mom.nextFocusIn = focusGap(sim.elapsed, rng);
 }
 
 function stepMom(sim: Sim, dt: number, rng: Rng, events: SimEvent[]) {
   const m = sim.mom;
-  const d = momDifficultyAt(sim.elapsed);
   m.t += dt;
-  m.sinceFocus += dt;
+  if (m.nextFocusIn < 0) m.nextFocusIn = lerp(FOCUS.FIRST[0], FOCUS.FIRST[1], rng());
 
-  if (m.t >= m.duration) {
+  if (m.state === 'cook') {
+    // 다음 집중 감시까지 카운트다운 (오빠가 지나가는 동안은 멈춤 → 겹치지 않음)
+    if (sim.oppa.phase !== 'walk' && sim.oppa.phase !== 'point') m.nextFocusIn -= dt;
+    if (m.nextFocusIn <= 0) startFocus(sim, events);
+  } else if (m.t >= m.duration) {
     switch (m.state) {
-      case 'cook': {
-        const canFocus = sim.elapsed >= FOCUS.FIRST_AFTER && !m.fake;
-        if (canFocus && (m.sinceFocus >= FOCUS.MAX_GAP || rng() < d.focusChance)) {
-          m.sinceFocus = 0;
-          setMom(sim, 'focusStop', FOCUS.STOP);
-          events.push('focus');
-        } else {
-          m.side = rng() < 0.5 ? -1 : 1;
-          m.target = m.side * lerp(VIEW.GAZE_MIN, VIEW.GAZE_MAX, rng());
-          setMom(sim, 'glance', m.fake ? FAKE.GLANCE : d.glance);
-          events.push('glance');
-        }
-        break;
-      }
-      case 'glance':
-        setMom(sim, 'look', m.fake ? FAKE.LOOK : lerp(d.lookMin, d.lookMax, rng()));
-        events.push('look');
-        break;
-      case 'look':
-      case 'focusStare':
-        endWatch(sim, d, rng);
+      case 'react':
+      case 'angry':
+        setMom(sim, 'cook', 999);
+        if (m.nextFocusIn < 1.5) m.nextFocusIn = 1.5;
         break;
       case 'focusStop':
-        setMom(sim, 'focusSuspect', d.focusSuspect);
+        setMom(sim, 'focusSuspect', FOCUS.SUSPECT);
         break;
       case 'focusSuspect':
         setMom(sim, 'focusRise', FOCUS.RISE);
@@ -289,46 +320,71 @@ function stepMom(sim: Sim, dt: number, rng: Rng, events: SimEvent[]) {
       case 'focusSweep':
         setMom(sim, 'focusStare', lerp(FOCUS.STARE_MIN, FOCUS.STARE_MAX, rng()));
         break;
-      case 'angry':
-        setMom(sim, 'cook', lerp(d.cookMin, d.cookMax, rng()) + MOM.AFTER_ANGRY_COOK_BONUS);
+      case 'focusStare':
+        endFocus(sim, rng, events);
         break;
     }
   }
+  stepMomLine(sim, dt, events);
   stepMomPose(sim, dt);
 }
 
-/** 자세(기울기·상체·시선)를 상태 목표로 부드럽게 옮긴다. 판정도 이 값을 쓴다. */
+/**
+ * 의심도에 따른 혼잣말 힌트: 단계가 올라가는 순간, 또는 같은 단계에 오래 머물 때 쿨다운마다 한 번.
+ * 집중 감시 중에는 말하지 않는다.
+ */
+function stepMomLine(sim: Sim, dt: number, events: SimEvent[]) {
+  const m = sim.mom;
+  if (m.lineT > 0) {
+    m.lineT -= dt;
+    if (m.lineT <= 0) m.line = '';
+  }
+  m.lineCooldown = Math.max(0, m.lineCooldown - dt);
+  const level = suspicionLevel(sim.suspicion);
+  if (m.state !== 'cook' || sim.gameOver) {
+    m.lineLevel = Math.min(m.lineLevel, level);
+    return;
+  }
+  const rising = level > m.lineLevel;
+  if (level > 0 && (rising || m.lineCooldown === 0) && m.lineT <= 0) {
+    m.line = level === 2 ? MOM_LINES.HIGH_LINE : MOM_LINES.MID_LINE;
+    m.lineT = MOM_LINES.SHOW_TIME;
+    m.lineCooldown = MOM_LINES.COOLDOWN;
+    events.push('momLine');
+  }
+  m.lineLevel = level;
+}
+
+/** 자세(상체·시선)를 상태 목표로 부드럽게 옮긴다 */
 function stepMomPose(sim: Sim, dt: number) {
   const m = sim.mom;
   let lean = 0;
   let rise = 0;
   let gaze = 0;
+  const toKid = clamp((sim.kid.x - MOM.BASE_X) / 52, -1, 1);
   switch (m.state) {
-    case 'glance':
-      lean = m.side * MOM_POSE.GLANCE_LEAN;
-      gaze = m.target * 0.35;
-      break;
-    case 'look':
-      lean = m.side * MOM_POSE.LOOK_LEAN;
-      gaze = m.target;
+    case 'react':
+      rise = MOM_POSE.REACT_RISE;
+      gaze = toKid * 0.6;
+      lean = toKid * 4;
       break;
     case 'focusRise':
       rise = MOM_POSE.FOCUS_RISE;
-      gaze = -0.3 * Math.min(1, m.t / FOCUS.RISE);
+      gaze = -0.4 * Math.min(1, m.t / FOCUS.RISE);
       break;
     case 'focusSweep':
       rise = MOM_POSE.FOCUS_RISE;
       gaze = lerp(-1, 1, clamp(m.t / m.duration, 0, 1));
-      lean = gaze * 5;
+      lean = gaze * 4;
       break;
     case 'focusStare':
       rise = MOM_POSE.FOCUS_RISE;
-      gaze = clamp((sim.kid.x - MOM.BASE_X) / VIEW.GAZE_REACH, -1, 1) * 0.6;
+      gaze = toKid * 0.6;
       break;
     case 'angry':
       rise = MOM_POSE.ANGRY_RISE;
-      lean = clamp((sim.kid.x - MOM.BASE_X) / WORLD.MID, -1, 1) * 9;
-      gaze = clamp((sim.kid.x - MOM.BASE_X) / VIEW.GAZE_REACH, -1, 1);
+      lean = toKid * 6;
+      gaze = toKid;
       break;
   }
   m.lean = approach(m.lean, lean, MOM_POSE.LEAN_RATE, dt);
@@ -336,19 +392,55 @@ function stepMomPose(sim: Sim, dt: number) {
   m.gaze = m.state === 'focusSweep' ? gaze : approach(m.gaze, gaze, MOM_POSE.GAZE_RATE, dt);
 }
 
-/** 먹은 자리는 일정 시간 뒤 조용히 다시 채워진다 (캐릭터 동작 없이 내부 로직으로만) */
-function stepBasket(sim: Sim, dt: number) {
-  sim.slots.forEach((s) => {
-    if (s.has) return;
-    s.t += dt;
-    if (s.t >= BASKET.REFILL_TIME) {
-      s.has = true;
-      s.t = 0;
+// ───────── 오빠의 고자질 (게임당 최대 1회, 70%) ─────────
+
+function stepOppa(sim: Sim, dt: number, rng: Rng, events: SimEvent[]) {
+  const o = sim.oppa;
+  const m = sim.mom;
+  if (o.phase === 'wait' && o.at < 0) {
+    if (rng() < OPPA.CHANCE) o.at = lerp(OPPA.AT_MIN, OPPA.AT_MAX, rng()) * GAME.DURATION;
+    else o.phase = 'none';
+  }
+  if (o.phase === 'none' || o.phase === 'done') return;
+  if (o.phase === 'wait') {
+    // 엄마가 전만 부치고 있고, 다음 집중 감시까지 충분히 남았을 때만 (감시와 겹치지 않게)
+    if (sim.elapsed >= o.at && m.state === 'cook' && m.nextFocusIn >= OPPA.CLEAR_OF_FOCUS) {
+      o.dir = rng() < 0.5 ? 1 : -1;
+      o.x = o.dir > 0 ? -14 : WORLD.WIDTH + 14;
+      o.t = 0;
+      o.stepT = 0;
+      o.phase = 'walk';
+      events.push('oppaEnter');
     }
-  });
+    return;
+  }
+  o.t += dt;
+  if (o.phase === 'walk') {
+    o.x += o.dir * ((WORLD.WIDTH + 28) / OPPA.WALK_TIME) * dt;
+    o.stepT += dt;
+    if (o.stepT >= OPPA.STEP_EVERY) {
+      o.stepT -= OPPA.STEP_EVERY;
+      events.push('step');
+    }
+    const onScreen = o.x > 4 && o.x < WORLD.WIDTH - 4;
+    // 지나가는 동안 먹고 있거나 입에 전이 있으면 한 번 고자질
+    if (onScreen && !o.tattled && isEating(sim) && sim.kid.stun === 0) {
+      o.tattled = true;
+      o.phase = 'point';
+      o.t = 0;
+      events.push('tattle');
+      if (m.state === 'cook') setMom(sim, 'react', OPPA.MOM_REACT);
+      addSuspicion(sim, SUSPICION.OPPA_TATTLE, { kind: 'oppa' }, events);
+    }
+    if ((o.dir > 0 && o.x > WORLD.WIDTH + 16) || (o.dir < 0 && o.x < -16)) o.phase = 'done';
+  } else if (o.phase === 'point' && o.t >= OPPA.POINT_TIME) {
+    o.phase = 'walk';
+  }
 }
 
-/** 손이 닿는 가장 가까운 전 */
+// ───────── 아이 ─────────
+
+/** 손이 닿는 범위(REACH_RANGE) 안에서 가장 가까운, 아직 남아 있는 전 */
 export function nearestSlot(sim: Sim, x: number): number {
   let best = -1;
   let bestD = KID.REACH_RANGE + 1e-6;
@@ -367,6 +459,15 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
   if (k.stun > 0) k.stun = Math.max(0, k.stun - dt);
   const canAct = k.stun === 0;
 
+  // 시치미 모션: 조작하면 즉시 풀리고, 조작을 막지 않는다
+  if (k.smug) {
+    k.smugT += dt;
+    if (input.eat || input.dir !== 0 || k.smugT >= KID.SMUG_TIME) {
+      k.smug = null;
+      k.smugT = 0;
+    }
+  }
+
   const prevX = k.x;
   const dir = canAct ? Math.sign(input.dir) : 0;
   k.x = clamp(k.x + dir * KID.SPEED * dt, KID.MIN_X, KID.MAX_X);
@@ -383,7 +484,6 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
       break;
     case 'reach':
       if (!k.headDown) {
-        // 버튼을 떼면 집으려던 손을 거둔다 (전은 그대로)
         k.eat = 'idle';
         k.reach = 0;
         k.slot = -1;
@@ -397,24 +497,26 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
       k.reach += dt / KID.REACH_TIME;
       if (k.reach >= 1) {
         const s = sim.slots[k.slot];
-        if (s && s.has) {
+        if (s && s.has && Math.abs(s.x - k.x) <= KID.REACH_RANGE) {
+          // 그 자리의 전만 사라지고, 그 종류의 의심도가 한 번 오른다
           s.has = false;
-          s.t = 0;
           k.mouthType = s.type;
           k.eat = 'chew';
           k.chew = 0;
           k.reach = 0;
           events.push('grab');
+          addSuspicion(sim, JEON_TYPES[s.type].suspicion, { kind: 'jeon', type: s.type }, events);
         } else {
+          // 손 닿는 곳에 전이 없다 → 다른 곳으로 옮겨야 함
           k.reach = 0;
           k.slot = nearestSlot(sim, k.x);
         }
       }
       break;
     case 'chew':
-      // 입에 들어간 전은 버튼을 떼도 다 씹어야 한다
+      // 입에 들어간 전은 버튼을 떼도 다 씹어야 한다 (종류마다 씹는 시간이 다름). 그동안 새 전은 못 집는다
       k.chew += dt;
-      if (k.chew >= KID.CHEW_TIME) {
+      if (k.chew >= JEON_TYPES[k.mouthType].eat) {
         k.eat = 'swallow';
         k.chew = 0;
       }
@@ -426,6 +528,7 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
         k.chew = 0;
         sim.eaten += 1;
         sim.byType[k.mouthType] += 1;
+        sim.score += JEON_TYPES[k.mouthType].score;
         k.mouthType = -1;
         events.push('swallow');
       }
@@ -433,32 +536,47 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
   }
 }
 
-/** 들킴 판정. 한 번 들키면 엄마가 화난 상태가 되어 중복 판정되지 않는다. */
-function checkCaught(sim: Sim, events: SimEvent[]) {
-  const k = sim.kid;
-  sim.exposed = false;
-  if (!isWatching(sim) || k.stun > 0) return;
-  const focus = sim.mom.state !== 'look';
-  const seen = focus ? isKidInFocusView(sim) : isKidInView(sim);
-  if (!seen) return;
-  sim.exposed = true;
-  const bad = k.headDown || isMouthFull(sim) || (focus && k.moving);
-  if (!bad) return;
+/** 입을 비우고 기다리면 의심도가 내려간다 (먹는 중·입에 전이 있으면 안 내려감) */
+function stepSuspicion(sim: Sim, dt: number) {
+  if (!isEating(sim) && sim.kid.eat === 'idle') sim.suspicion = Math.max(0, sim.suspicion - SUSPICION.DECAY_PER_SEC * dt);
+}
 
-  sim.caughtCount += 1;
+/** 집중 감시 판정: 판정 중 먹고 있거나 입에 전이 있으면 +30 (집중 감시 1회당 최대 한 번) */
+function checkFocus(sim: Sim, events: SimEvent[]) {
+  const m = sim.mom;
+  if (!isWatching(sim) || m.focusCaught) return;
+  if (!isEating(sim)) return;
+  m.focusCaught = true;
+  const k = sim.kid;
   k.stun = KID.STUN;
-  k.eat = 'idle';
-  k.reach = 0;
-  k.slot = -1;
-  k.chew = 0;
-  k.mouthType = -1;
-  k.headDown = false;
-  sim.exposed = false;
-  sim.mom.scold = MOM.SCOLDS[(sim.caughtCount - 1) % MOM.SCOLDS.length];
-  sim.mom.fake = false;
-  setMom(sim, 'angry', MOM.ANGRY_TIME);
+  k.smug = null;
   events.push('caught');
-  if (sim.caughtCount >= GAME.MAX_WARNINGS) sim.gameOver = true;
+  addSuspicion(sim, SUSPICION.FOCUS_CAUGHT, { kind: 'focus' }, events);
+  if (!sim.gameOver) setMom(sim, 'angry', FOCUS.CAUGHT_REACT);
+  // 집으려던 손은 멈추고, 이미 입에 든 전은 그대로 마저 씹는다
+  if (k.eat === 'reach') {
+    k.eat = 'idle';
+    k.reach = 0;
+    k.slot = -1;
+  }
+  k.headDown = false;
+}
+
+/** 초시계 째깍 (남은 시간이 줄면 빨라짐) + 집중 감시 중 심장 박동 */
+function stepSounds(sim: Sim, dt: number, events: SimEvent[]) {
+  sim.tickT += dt;
+  const interval = tickInterval(GAME.DURATION - sim.elapsed);
+  if (sim.tickT >= interval) {
+    sim.tickT = Math.min(sim.tickT - interval, interval);
+    events.push('clockTick');
+  }
+  if (isFocus(sim.mom.state)) {
+    sim.beatT += dt;
+    if (sim.beatT >= AUDIO.HEARTBEAT_EVERY) {
+      sim.beatT -= AUDIO.HEARTBEAT_EVERY;
+      events.push('heartbeat');
+    }
+  }
 }
 
 export function stepSim(sim: Sim, rawDt: number, input: FrameInput, rng: Rng = Math.random): SimEvent[] {
@@ -479,24 +597,36 @@ export function stepSim(sim: Sim, rawDt: number, input: FrameInput, rng: Rng = M
       if (sim.phaseTime >= COUNTDOWN_DURATION) {
         sim.phase = 'play';
         sim.phaseTime = 0;
+        sim.tickT = AUDIO.TICK.NORMAL;
         events.push('start');
       }
       break;
     }
     case 'play': {
       sim.elapsed = Math.min(GAME.DURATION, sim.elapsed + dt);
-      stepMom(sim, dt, rng, events);
-      stepBasket(sim, dt);
-      stepKid(sim, dt, input, events);
-      checkCaught(sim, events);
+      if (!sim.gaugeHidden && sim.elapsed >= SUSPICION.HIDE_AT) {
+        sim.gaugeHidden = true;
+        events.push('gaugeHidden');
+      }
+      stepSounds(sim, dt, events);
+      stepOppa(sim, dt, rng, events);
+      if (!sim.gameOver) stepMom(sim, dt, rng, events);
+      if (!sim.gameOver) stepKid(sim, dt, input, events);
+      if (!sim.gameOver) checkFocus(sim, events);
+      if (!sim.gameOver) stepSuspicion(sim, dt);
       if (sim.gameOver || sim.elapsed >= GAME.DURATION) {
+        // 끝나면 모든 이벤트·타이머 정지
         sim.phase = 'end';
         sim.phaseTime = 0;
-        sim.exposed = false;
+        sim.cleared = !sim.gameOver;
         sim.kid.headDown = false;
         sim.kid.moving = false;
+        sim.kid.smug = null;
         if (sim.kid.eat === 'reach') sim.kid.eat = 'idle';
-        if (!sim.gameOver) setMom(sim, 'cook', 99);
+        if (sim.cleared) {
+          setMom(sim, 'cook', 99);
+          events.push('cleared');
+        }
         events.push('end');
       }
       break;

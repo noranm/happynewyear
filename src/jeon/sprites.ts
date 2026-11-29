@@ -1,9 +1,11 @@
+import type { SmugPose } from './logic';
+
 // 캐릭터·음식 도트 스프라이트. 둥근 도형을 겹쳐 그린 뒤 윤곽선을 자동으로 넣어
 // 손으로 찍은 도트처럼 깔끔한 윤곽을 만든다. (한 번만 만들어 두고 재사용)
 //
 // 캐릭터는 모두 머리가 크고 몸이 작은 2~2.5등신 SD 비율, 같은 픽셀 크기.
 // 윤곽선은 검정이 아니라 각 부위 색을 어둡게 한 색(셀아웃)이라 부드럽다.
-// 원근: 멀리 앉은 엄마 < 가까운 이모. 가장 가까운 아이는 어린이라 이모의 절반 남짓.
+// 원근: 멀리 앉은 엄마 < 가장 가까운 아이 (어린이라 엄마보다 작음).
 
 export interface Tone {
   base: string;
@@ -44,6 +46,8 @@ export class PixelSprite {
   px: (Px | null)[];
   /** 모든 좌표에 더하는 가로 여백 (튀어나오는 부위를 위해 캔버스를 넓힐 때) */
   ox = 0;
+  /** 도형 좌표·크기 배율: 같은 그림을 비율을 유지한 채 작게 그릴 때 (윤곽선 두께는 그대로 1칸) */
+  scale = 1;
   constructor(
     readonly w: number,
     readonly h: number,
@@ -57,6 +61,9 @@ export class PixelSprite {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
     this.px[y * this.w + x] = { c, z, line };
   }
+  private S(v: number) {
+    return v * this.scale;
+  }
 
   /** 왼쪽 위가 밝고 오른쪽 아래가 어두운 3톤 음영 */
   private pick(f: Fill, u: number, v: number) {
@@ -68,6 +75,10 @@ export class PixelSprite {
   }
 
   ellipse(cx: number, cy: number, rx: number, ry: number, f: Fill, z: number, line = true) {
+    cx = this.S(cx);
+    cy = this.S(cy);
+    rx = Math.max(1, Math.round(this.S(rx)));
+    ry = Math.max(1, Math.round(this.S(ry)));
     for (let dy = -ry; dy <= ry; dy++) {
       const hw = Math.round(rx * Math.sqrt(Math.max(0, 1 - (dy / (ry + 0.5)) ** 2)));
       for (let dx = -hw; dx <= hw; dx++) this.put(cx + dx, cy + dy, this.pick(f, dx / Math.max(1, rx), dy / Math.max(1, ry)), z, line);
@@ -76,12 +87,18 @@ export class PixelSprite {
   }
 
   rect(x: number, y: number, w: number, h: number, f: Fill, z: number, line = true) {
+    x = this.S(x);
+    y = this.S(y);
+    w = Math.max(1, Math.round(this.S(w)));
+    h = Math.max(1, Math.round(this.S(h)));
     for (let j = 0; j < h; j++)
       for (let i = 0; i < w; i++) this.put(x + i, y + j, this.pick(f, ((i + 0.5) / w) * 2 - 1, ((j + 0.5) / h) * 2 - 1), z, line);
     return this;
   }
 
   line(x0: number, y0: number, x1: number, y1: number, width: number, f: Fill, z: number, line = true) {
+    [x0, y0, x1, y1] = [this.S(x0), this.S(y0), this.S(x1), this.S(y1)];
+    width = Math.max(1, Math.round(this.S(width)));
     const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
     const lo = -Math.floor((width - 1) / 2);
     const hi = Math.ceil((width - 1) / 2);
@@ -152,7 +169,7 @@ export class PixelSprite {
 
   /** 윤곽선 처리 뒤에 찍는 세부 점 */
   dot(x: number, y: number, c: string) {
-    this.put(x, y, c, 99, false);
+    this.put(this.S(x), this.S(y), c, 99, false);
     return this;
   }
   dots(list: ReadonlyArray<readonly [number, number]>, c: string) {
@@ -202,12 +219,6 @@ export const C = {
   momHair: { base: '#5a3f35', light: '#7a5a4c', shade: '#45302a' },
   blouse: { base: '#a8bde0', light: '#c3d3ee', shade: '#8ea4cc' },
   momApron: { base: '#f4a98f', light: '#f9c5b3', shade: '#e08f76' },
-  // 이모: 동글동글 단발 파마, 연보라 옷, 분홍 꽃무늬 앞치마 끈
-  perm: { base: '#946146', light: '#b47e60', shade: '#784b35' },
-  permCurl: '#b98564',
-  sleeve: { base: '#c7b4e4', light: '#dccff1', shade: '#ac98cf' },
-  imoSkirt: { base: '#9583b8', light: '#ab9bcb', shade: '#7c6aa0' },
-  tie: { base: '#f8c4cf', light: '#fde2e8', shade: '#eaa5b6' },
   // 아이: 연날리기 아이와 같은 색동저고리·분홍 치마, 양쪽 똥머리에 빨간 댕기
   kidHair: { base: '#3e302c', light: '#5c4943', shade: '#2e2320' },
   jacket: { base: '#8fb59a', light: '#a9caaf', shade: '#769c82' },
@@ -219,20 +230,26 @@ export const C = {
 // ───────── 엄마 (정면, 앉아서 전 부침) ─────────
 // 머리 26×24 + 상반신 26×18. 하반신은 프라이팬 뒤에 가려진다.
 
-export const MOM_HEAD_W = 26;
-export const MOM_HEAD_H = 24;
-export const MOM_TORSO_W = 26;
+/** 이모가 빠진 자리를 채우도록 엄마를 25% 크게 그린다 (같은 그림, 같은 도트 크기) */
+export const MOM_SCALE = 1.25;
+const ms = (v: number) => Math.round(v * MOM_SCALE);
+/** 그림 좌표 (배율 적용 전) */
+const MOM_RAW = { headW: 26, headH: 24, torsoW: 26, torsoH: 18, turnShift: 2 };
+export const MOM_HEAD_W = ms(MOM_RAW.headW);
+export const MOM_HEAD_H = ms(MOM_RAW.headH);
+export const MOM_TORSO_W = ms(MOM_RAW.torsoW);
 /** 머리와 상반신이 겹치는 위치 (머리 위쪽 기준) */
-export const MOM_TORSO_Y = 19;
-/** 머리 스프라이트 안 얼굴 기준점 (고개를 돌리면 turn × 2칸 옮겨 그린다) */
-export const MOM_FACE = { eyeY: 15, leftEye: 9, rightEye: 16, mouthX: 13, mouthY: 19, cheekY: 18, turnShift: 2 };
+export const MOM_TORSO_Y = ms(19);
+/** 머리 스프라이트 안 얼굴 기준점 (배율 적용). 고개를 돌리면 turn × turnShift칸 옮겨 그린다 */
+export const MOM_FACE = { eyeY: ms(15), leftEye: ms(9), rightEye: ms(16) - 1, mouthX: ms(13), mouthY: ms(19), cheekY: ms(18), turnShift: ms(2) };
 /** 상반신 안 어깨 위치 (팔 시작점) */
-export const MOM_SHOULDER = { left: { x: 5, y: 7 }, right: { x: 20, y: 7 } };
+export const MOM_SHOULDER = { left: { x: ms(5), y: ms(7) }, right: { x: ms(20), y: ms(7) } };
 
 /** turn: -1 화면 왼쪽으로 고개 · 0 정면 · 1 오른쪽 */
 export function buildMomHead(turn: -1 | 0 | 1): PixelSprite {
-  const f = turn * MOM_FACE.turnShift;
+  const f = turn * MOM_RAW.turnShift;
   const s = new PixelSprite(MOM_HEAD_W, MOM_HEAD_H);
+  s.scale = MOM_SCALE;
   s.ellipse(13 - f, 3, 4, 3, C.momHair, 0); // 뒤로 묶은 머리
   s.ellipse(13, 12, 12, 11, C.momHair, 0);
   if (turn >= 0) s.ellipse(1, 14, 1, 2, C.skin, 1);
@@ -249,7 +266,8 @@ export function buildMomHead(turn: -1 | 0 | 1): PixelSprite {
 }
 
 export function buildMomTorso(): PixelSprite {
-  const s = new PixelSprite(MOM_TORSO_W, 18);
+  const s = new PixelSprite(MOM_TORSO_W, ms(MOM_RAW.torsoH));
+  s.scale = MOM_SCALE;
   s.ellipse(13, 10, 10, 7, C.blouse, 0);
   s.ellipse(13, 12, 7, 6, C.momApron, 1);
   s.rect(8, 3, 2, 5, C.momApron, 1);
@@ -258,60 +276,6 @@ export function buildMomTorso(): PixelSprite {
   // 앞치마의 작은 꽃
   s.dots([[11, 11], [10, 12], [12, 12], [11, 13], [15, 14], [14, 15], [16, 15], [15, 16]], '#fff1ea');
   s.dots([[11, 12], [15, 15]], '#f2d27a');
-  return s;
-}
-
-// ───────── 이모 (뒷모습, 바닥에 앉음, 58×52) ─────────
-// 엄마보다 확실히 크고 통통한 인형 같은 실루엣. 큰 동그란 파마머리, 넓고 둥근 등,
-// 옆으로 퍼진 하체. 앞치마 끈과 리본은 허리에 작게.
-
-export const IMO_W = 58;
-export const IMO_H = 52;
-/** 오른쪽(화면 기준) 어깨: 뒤집개를 쥔 팔이 시작되는 곳 */
-export const IMO_RIGHT_SHOULDER = { x: 46, y: 27 };
-
-/** shrug: 전 부치며 어깨가 살짝 들썩 (오른쪽 어깨 1칸 위) */
-export function buildImo(shrug: boolean): PixelSprite {
-  const s = new PixelSprite(IMO_W, IMO_H);
-  // 옆으로 퍼진 하체 (치마)
-  s.ellipse(29, 46, 27, 5, C.imoSkirt, 0);
-  // 둥글고 넓은 등
-  s.ellipse(29, 34, 23, 13, C.sleeve, 1);
-  s.ellipse(29, 26, 18, 7, { base: C.sleeve.base, light: C.sleeve.light }, 1);
-  if (shrug) s.ellipse(43, 24, 6, 4, { base: C.sleeve.base, light: C.sleeve.light }, 1);
-  // 왼쪽 봉긋한 소매 + 몸 가까이 둔 손
-  s.ellipse(8, 33, 5, 5, C.sleeve, 2);
-  s.ellipse(11, 38, 2, 2, C.skin, 2.5);
-  // 허리끈 + 작은 리본
-  s.rect(9, 38, 41, 2, C.tie, 1.5, false);
-  s.ellipse(25, 39, 4, 2, C.tie, 5);
-  s.ellipse(33, 39, 4, 2, C.tie, 5);
-  s.line(28, 41, 26, 45, 2, C.tie, 5);
-  s.line(30, 41, 32, 45, 2, C.tie, 5);
-  s.ellipse(29, 39, 1, 1, C.tie, 6);
-  // 동그랗고 풍성한 단발 파마 (아래로 살짝 퍼짐)
-  s.ellipse(29, 13, 14, 12, C.perm, 4);
-  s.ellipse(29, 18, 16, 7, C.perm, 4);
-  // 파마 곱슬 돌기 (둥근 실루엣이 유지되도록 작게)
-  for (let i = 0; i <= 10; i++) {
-    const a = Math.PI * (0.05 + i * 0.09);
-    s.ellipse(Math.round(29 + Math.cos(a) * 16), Math.round(19 + Math.sin(a) * 6), 2, 2, C.perm, 4);
-  }
-  for (let i = 0; i <= 6; i++) {
-    const a = Math.PI * (1.15 + i * 0.117);
-    s.ellipse(Math.round(29 + Math.cos(a) * 13), Math.round(13 + Math.sin(a) * 11), 2, 2, C.perm, 4);
-  }
-  s.softOutline();
-
-  // 곱슬 결: 작은 ‘ㄷ’ 모양 하이라이트를 성글게
-  for (const [cx, cy] of [[21, 7], [28, 5], [35, 8], [18, 14], [25, 12], [32, 13], [39, 15], [22, 20], [30, 20], [37, 21]] as const) {
-    s.dots([[cx, cy], [cx + 1, cy - 1], [cx + 2, cy]], C.permCurl);
-  }
-  s.dots([[20, 5], [21, 4], [22, 4]], C.perm.light);
-  // 리본 주름
-  s.dots([[24, 39], [34, 39]], C.tie.shade);
-  // 끈에 작은 꽃무늬
-  s.dots([[14, 38], [20, 39], [38, 38], [44, 39]], '#ffffff');
   return s;
 }
 
@@ -328,6 +292,10 @@ export interface KidLook {
   cheek: 0 | 1 | 2;
   /** 깜짝 놀라 두 팔 번쩍 */
   startled: boolean;
+  /** 집중 감시를 피한 뒤 시치미 떼는 모션 */
+  smug: SmugPose | null;
+  /** 시치미 모션의 2프레임 애니메이션 */
+  frame: 0 | 1;
 }
 export const KID_W = 28;
 export const KID_H = 28;
@@ -335,12 +303,15 @@ export const KID_H = 28;
 export function buildKid(look: KidLook): PixelSprite {
   const s = new PixelSprite(KID_W, KID_H);
   s.ox = 2; // 아래 좌표는 가로 24칸 기준
-  const hy = look.down ? 11 : 9; // 머리 중심
+  const smug = look.smug;
+  // 천장 보기: 고개를 젖혀 머리가 한 칸 위로
+  const hy = look.down ? 11 : smug === 'lookUp' ? 8 : 9; // 머리 중심
   const by = look.down ? 1 : 0;
-  // 무릎 꿇고 앉은 치마 + 발바닥
+  const face = smug === 'whistle' || smug === 'lookUp' ? 'side' : look.face;
+  // 무릎 꿇고 앉은 치마 + 발바닥 (발끝 톡톡: 오른발이 들썩)
   s.ellipse(12, 25, 10, 3, C.skirt, 0);
   s.ellipse(6, 27, 2, 1, C.sole, 1);
-  s.ellipse(18, 27, 2, 1, C.sole, 1);
+  s.ellipse(18, smug === 'toeTap' && look.frame ? 25 : 27, 2, 1, C.sole, 1);
   // 작은 몸통
   s.ellipse(12, 21 + by, 7, 4, C.jacket, 2);
   // 짧고 통통한 팔
@@ -349,6 +320,18 @@ export function buildKid(look: KidLook): PixelSprite {
     s.ellipse(21, 15, 2, 3, C.jacket, 3);
     s.ellipse(3, 12, 1, 1, C.skin, 3);
     s.ellipse(21, 12, 1, 1, C.skin, 3);
+  } else if (smug === 'handsBack') {
+    // 손을 등 뒤로 모으고 딴청
+    s.ellipse(8, 22, 2, 2, C.jacket, 3);
+    s.ellipse(16, 22, 2, 2, C.jacket, 3);
+    s.ellipse(11, 23, 1, 1, C.skin, 3.2);
+    s.ellipse(13, 23, 1, 1, C.skin, 3.2);
+  } else if (smug === 'scratch') {
+    // 왼팔은 그대로, 오른손으로 머리 긁적
+    s.ellipse(5, 22, 2, 3, C.jacket, 3);
+    s.ellipse(6, 25, 1, 1, C.skin, 3);
+    s.ellipse(20, hy + 1, 2, 3, C.jacket, 4.8);
+    s.ellipse(19, hy - 3 + look.frame, 1, 1, C.skin, 4.9);
   } else {
     s.ellipse(5, 22 + by, 2, 3, C.jacket, 3);
     s.ellipse(19, 22 + by, 2, 3, C.jacket, 3);
@@ -359,7 +342,7 @@ export function buildKid(look: KidLook): PixelSprite {
   s.ellipse(3, hy - 6, 3, 3, C.kidHair, 3.8);
   s.ellipse(21, hy - 6, 3, 3, C.kidHair, 3.8);
   s.ellipse(12, hy, 10, 9, C.kidHair, 4);
-  if (look.face === 'side') {
+  if (face === 'side') {
     // 고개를 오른쪽으로 돌려 옆얼굴이 보임
     s.ellipse(17, hy + 2, 5, 5, C.skin, 4.5, false);
     if (look.cheek) s.ellipse(21, hy + 4, look.cheek === 2 ? 3 : 2, look.cheek === 2 ? 3 : 2, C.skin, 4.6, false);
@@ -371,59 +354,117 @@ export function buildKid(look: KidLook): PixelSprite {
   // 머리 윤기
   s.dots([[8, hy - 6], [9, hy - 7], [10, hy - 7], [7, hy - 4], [2, hy - 8]], C.kidHair.light);
   // 색동 소매
-  if (!look.startled) {
+  if (!look.startled && !smug) {
     C.saekdong.forEach((col, i) => {
       s.dot(5, 21 + by + i, col);
       s.dot(19, 21 + by + i, col);
     });
   }
-  if (look.face === 'side') {
-    // 작은 눈, 볼터치, 오물오물 입
-    s.dot(17, hy + 1, C.eye);
-    s.dot(17, hy, C.eye);
-    const cx = look.cheek ? (look.cheek === 2 ? 22 : 21) : 19;
-    s.dots([[cx, hy + 4], [cx - 1, hy + 4]], C.blush);
-    s.dot(look.cheek ? 23 : 21, hy + 5, C.mouth);
+  if (face === 'side') {
+    if (smug === 'whistle') {
+      // 눈 감고 입술 쭉 (휘파람)
+      s.dots([[16, hy + 1], [17, hy + 1]], C.eye);
+      s.dots([[19, hy + 3], [20, hy + 3]], C.blush);
+      s.dots([[22, hy + 4], [22, hy + 5]], C.mouth);
+    } else if (smug === 'lookUp') {
+      // 천장을 올려다보는 눈 + 시치미 입
+      s.dots([[18, hy - 1], [18, hy]], C.eye);
+      s.dots([[19, hy + 3], [20, hy + 3]], C.blush);
+      s.dot(20, hy + 5, C.mouth);
+      s.dot(21, hy + 5, C.mouth);
+    } else {
+      // 작은 눈, 볼터치, 오물오물 입
+      s.dot(17, hy + 1, C.eye);
+      s.dot(17, hy, C.eye);
+      const cx = look.cheek ? (look.cheek === 2 ? 22 : 21) : 19;
+      s.dots([[cx, hy + 4], [cx - 1, hy + 4]], C.blush);
+      s.dot(look.cheek ? 23 : 21, hy + 5, C.mouth);
+    }
   }
   return s;
 }
 
-// ───────── 전 (종류마다 따로 그린 스프라이트) ─────────
-// 동그랑땡: 둥글고 도톰한 고기전, 당근·파 조각 / 명태전: 길쭉하고 불규칙한 노란 생선전
-// 산적: 햄·맛살·쪽파가 줄지어 꽂힌 길쭉한 꼬치전 + 나무 꼬치
+// ───────── 오빠 (서서 걸어 다님, 오른쪽을 향함, 22×34) ─────────
+// 아이보다 조금 큰 장난꾸러기. 삐죽삐죽 짧은 머리, 파란 저고리, 얄미운 웃음.
 
+export type OppaPose = 'walkA' | 'walkB' | 'point';
+export const OPPA_W = 24;
+export const OPPA_H = 34;
+
+export function buildOppa(pose: OppaPose): PixelSprite {
+  const s = new PixelSprite(OPPA_W, OPPA_H);
+  const jacket = { base: '#7a98cc', light: '#97b2de', shade: '#6380b6' };
+  const pants = { base: '#7b6a62', light: '#93827a', shade: '#655650' };
+  const hair = { base: '#3a2c28', light: '#57443d', shade: '#2a1f1c' };
+  // 다리 (걷기 2프레임)
+  const stride = pose === 'walkA' ? 2 : pose === 'walkB' ? -2 : 0;
+  s.rect(8 + stride, 27, 3, 5, pants, 0);
+  s.rect(13 - stride, 27, 3, 5, pants, 0);
+  s.rect(7 + stride, 32, 4, 2, '#5a4640', 0.5);
+  s.rect(13 - stride, 32, 4, 2, '#5a4640', 0.5);
+  // 몸
+  s.ellipse(12, 23, 6, 5, jacket, 1);
+  // 팔: 걷기 땐 흔들고, 고자질할 땐 아이 쪽(앞)을 손가락으로 가리킴
+  if (pose === 'point') {
+    s.line(15, 21, 21, 20, 3, jacket, 2);
+    s.ellipse(22, 20, 1, 1, C.skin, 2.5);
+    s.rect(23, 19, 1, 1, C.skin, 2.6);
+    s.ellipse(8, 23, 2, 3, jacket, 0.8);
+  } else {
+    s.ellipse(8 - stride / 2, 23, 2, 3, jacket, 0.8);
+    s.ellipse(16 + stride / 2, 23, 2, 3, jacket, 2);
+  }
+  // 큰 머리 (옆을 향한 3/4 얼굴)
+  s.ellipse(12, 10, 10, 9, C.skin, 3);
+  s.ellipse(10, 6, 10, 6, hair, 4);
+  // 삐죽삐죽 앞머리
+  for (const [hx, hy] of [[4, 4], [8, 1], [13, 1], [18, 3], [3, 9]] as const) s.ellipse(hx, hy, 2, 2, hair, 4);
+  s.ellipse(5, 11, 2, 2, C.skin, 3.5); // 귀
+  s.softOutline();
+  // 얄미운 표정: 실눈 웃음, 씩 웃는 입, 볼터치
+  s.dots([[14, 10], [15, 9], [16, 10]], C.eye);
+  s.dots([[19, 10], [20, 9], [21, 10]], C.eye);
+  s.dots([[15, 14], [16, 15], [17, 15], [18, 15], [19, 14]], '#8a3a34');
+  s.dot(17, 14, '#ffffff');
+  s.dots([[13, 13], [21, 13]], C.blush);
+  s.dots([[8, 3], [9, 2], [12, 2]], hair.light);
+  return s;
+}
+
+// ───────── 전 (종류마다 따로 그린 스프라이트, JEON_TYPES 순서) ─────────
+// 같은 도형에 색만 바꾸지 않고, 종류마다 실제 음식의 모양을 살렸다.
+
+const EGG = { e: '#c48d36', y: '#f2cf6e', Y: '#fbe6a2' };
 const JEON_ART: Record<number, { rows: string[]; colors: Record<string, string> }> = {
+  // 애호박전: 초록 껍질 테두리 + 노란 속, 씨 자국
   0: {
-    rows: [
-      '..eeee..',
-      '.ebbYbe.',
-      'ebYbgbbe',
-      'ebbcbbbe',
-      'ebbbbcbe',
-      '.dbbbbd.',
-      '..dddd..',
-    ],
+    rows: ['..gggg..', '.gyYyyg.', 'gyywyyyg', 'gyyyywyg', '.gyyyyg.', '..gggg..'],
+    colors: { g: '#5f9447', y: '#eed784', Y: '#faeebd', w: '#fff8dc' },
+  },
+  // 동태전: 불규칙한 사각형의 노릇한 생선전, 하얀 살결
+  1: {
+    rows: ['.eeeeee.', 'eyYYyyye', 'eyywyyye', 'eyyyywe.', '.eeeeee.'],
+    colors: { ...EGG, w: '#fff3d4' },
+  },
+  // 동그랑땡: 작고 둥근 황금빛 고기전, 당근·파 조각
+  2: {
+    rows: ['.eeee.', 'ebYbbe', 'ebgbce', 'ebbcbe', '.dddd.'],
     colors: { e: '#8a5226', b: '#c98a3c', Y: '#e8b464', g: '#6f9e5a', c: '#e0703a', d: '#734320' },
   },
-  1: {
-    rows: [
-      '...eeeeee..',
-      '.eeyYYyyyee',
-      'eyyYyywyyye',
-      'eyyyyyyyye.',
-      '.eeyyyyee..',
-      '...eeee....',
-    ],
-    colors: { e: '#c48d36', y: '#f2cf6e', Y: '#fbe6a2', w: '#fff3d4' },
+  // 꼬치전: 맛살·햄·쪽파·계란·버섯이 나란히, 양끝 나무 꼬치
+  3: {
+    rows: ['.eeeeeeeeee.', 'seRRHHGGEEMs', '.eRRHHGGEEe.', '..eeeeeeee..'],
+    colors: { e: '#c48d36', s: '#b98b55', R: '#dd6a5c', H: '#efb0ac', G: '#6f9e5a', E: '#f2cd62', M: '#9a7a5c' },
   },
-  2: {
-    rows: [
-      '..eeeeeeee..',
-      'seRRHHGGEEes',
-      '.eRRHHGGEEe.',
-      '..eeeeeeee..',
-    ],
-    colors: { e: '#c48d36', s: '#b98b55', R: '#dd6a5c', H: '#efb0ac', G: '#6f9e5a', E: '#f2cd62' },
+  // 김치전: 붉은 주황빛의 넓적하고 울퉁불퉁한 전, 김치 조각과 바삭한 가장자리
+  4: {
+    rows: ['..ccrcc...', '.cOoKoorc.', 'cOoooKoOrc', 'cookOooKoc', '.cOooooOc.', '..cccrcc..'],
+    colors: { c: '#b4512e', r: '#d9784a', O: '#f09a5a', o: '#e57e45', K: '#c23b2c' },
+  },
+  // 감자전: 노릇노릇 둥글고 바삭한 감자전, 레이스처럼 얇은 가장자리
+  5: {
+    rows: ['.l.llll.l.', 'llbbYbbbll', 'lbYybyybbl', 'lbbyyYybbl', 'llbbybbbll', '.l.llll.l.'],
+    colors: { l: '#d9a04a', b: '#e6b85e', Y: '#fbe7a8', y: '#f3d282' },
   },
 };
 

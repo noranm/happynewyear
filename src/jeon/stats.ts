@@ -1,7 +1,9 @@
 // 누적 기록·칭호. 저장 방식은 storage.ts가 담당한다.
 
-import { STATS_KEY } from './constants';
+import { STATS_KEY, TITLES as TITLE_TABLE } from './constants';
+import type { Cause } from './logic';
 
+/** 누적 기록. best = 최고 점수 */
 export interface JeonStats {
   best: number;
   playCount: number;
@@ -13,27 +15,27 @@ export interface JeonTitle {
   name: string;
 }
 
-export const TITLES: readonly JeonTitle[] = [
-  { min: 0, name: '아기 생쥐' },
-  { min: 10, name: '꼬마 전 도둑' },
-  { min: 20, name: '날쌘 손가락' },
-  { min: 30, name: '이모 등 뒤의 그림자' },
-  { min: 40, name: '명절 전 도둑 대장' },
-  { min: 55, name: '전설의 전 사냥꾼' },
-];
+export const TITLES: readonly JeonTitle[] = TITLE_TABLE;
 
-export function titleFor(count: number): JeonTitle {
+export function titleFor(score: number): JeonTitle {
   let t = TITLES[0];
-  for (const x of TITLES) if (count >= x.min) t = x;
+  for (const x of TITLES) if (score >= x.min) t = x;
   return t;
 }
 
-export interface JeonOutcome {
+export interface JeonGameData {
+  score: number;
   eaten: number;
   byType: number[];
-  caughtCount: number;
-  /** 3번 들켜 끝났는가 */
-  gameOver: boolean;
+  /** 60초를 버텨 성공 */
+  cleared: boolean;
+  /** 마지막으로 의심도를 올린 원인 (실패 연출용) */
+  lastCause: Cause;
+  /** 끝났을 때 의심도 */
+  suspicion: number;
+}
+
+export interface JeonOutcome extends JeonGameData {
   isNewBest: boolean;
   previousBest: number;
   title: JeonTitle;
@@ -49,21 +51,21 @@ export function sanitizeStats(raw: unknown): JeonStats {
   return { best: n(r.best), playCount: n(r.playCount), totalEaten: n(r.totalEaten) };
 }
 
-export function applyGame(prev: JeonStats, game: { eaten: number; byType: number[]; caughtCount: number; gameOver: boolean }): JeonOutcome {
-  const isNewBest = game.eaten > prev.best;
+export function applyGame(prev: JeonStats, game: JeonGameData): JeonOutcome {
+  const isNewBest = game.score > prev.best;
   const stats: JeonStats = {
-    best: Math.max(prev.best, game.eaten),
+    best: Math.max(prev.best, game.score),
     playCount: prev.playCount + 1,
     totalEaten: prev.totalEaten + game.eaten,
   };
-  const title = titleFor(game.eaten);
-  const nextTitle = TITLES.find((t) => t.min > game.eaten) ?? null;
+  const title = titleFor(game.score);
+  const nextTitle = TITLES.find((t) => t.min > game.score) ?? null;
   return {
     ...game,
     isNewBest,
     previousBest: prev.best,
     title,
-    next: nextTitle ? { title: nextTitle, remaining: nextTitle.min - game.eaten } : null,
+    next: nextTitle ? { title: nextTitle, remaining: nextTitle.min - game.score } : null,
     stats,
   };
 }

@@ -16,6 +16,9 @@
 .jeon-hud {
   grid-template-columns: auto auto 1fr auto;
 }
+.jeon-bytype {
+  grid-template-columns: repeat(3, 1fr) !important;
+}
 .jeon-time {
   display: grid;
   line-height: 1.1;
@@ -28,9 +31,16 @@
 .jeon-time__value {
   font-size: 16px;
 }
-.jeon-time__value.is-low {
-  color: var(--yellow);
+/* 마지막 10초는 빨간색, 마지막 5초는 가볍게 깜빡 */
+.jeon-time__value.is-last10,
+.jeon-time__value.is-last5 {
+  color: #ff8a7a;
+}
+.jeon-time__value.is-last5 {
   animation: blink 0.5s steps(2) infinite;
+}
+.jeon-mute {
+  font-size: 15px;
 }
 .jeon-count {
   justify-self: center;
@@ -244,14 +254,136 @@
   height: 10px;
   border: 2px solid var(--ink);
 }
-.jeon-chip--donggeurang { background: #c98a3c; border-radius: 0; }
-.jeon-chip--myeongtae { background: #f2d27a; }
-.jeon-chip--sanjeok {
+.jeon-chip--hobak { background: radial-gradient(circle, #eed784 0 45%, #5f9447 46%); }
+.jeon-chip--dongtae { background: #f2cf6e; }
+.jeon-chip--donggeurang { background: #c98a3c; }
+.jeon-chip--kkochi {
   background: linear-gradient(90deg, #d9665a 0 25%, #eba7a4 25% 50%, #78a37f 50% 75%, #f2cd62 75%);
+}
+.jeon-chip--kimchi { background: #e57e45; }
+.jeon-chip--gamja { background: repeating-linear-gradient(45deg, #e6b85e 0 2px, #d9a04a 2px 4px); }
+
+/* ───── 의심도 게이지 (HUD 바로 아래) ───── */
+.jeon-gauge {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 6px;
+  background: #2f2840;
+  color: var(--paper);
+  font-size: 11px;
+  border-bottom: 3px solid #1f1a28;
+  z-index: 1;
+}
+.jeon-gauge__label {
+  color: #d9cfe8;
+  white-space: nowrap;
+}
+.jeon-gauge__track {
+  position: relative;
+  height: 12px;
+  background: #1f1a28;
+  border: 2px solid #4d4361;
+  overflow: hidden;
+}
+.jeon-gauge__fill {
+  height: 100%;
+  transition: width 120ms steps(3), background-color 200ms steps(2);
+}
+.jeon-gauge__fill.is-green { background: repeating-linear-gradient(90deg, #8fd08a 0 6px, #78bd74 6px 8px); }
+.jeon-gauge__fill.is-yellow { background: repeating-linear-gradient(90deg, #f2d27a 0 6px, #ddb65a 6px 8px); }
+.jeon-gauge__fill.is-red { background: repeating-linear-gradient(90deg, #f08070 0 6px, #d9645a 6px 8px); }
+.jeon-gauge__value {
+  min-width: 2.2em;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.jeon-gauge__mystery {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  letter-spacing: 0.4em;
+  color: #b9b1c9;
+}
+.jeon-gauge.is-hidden .jeon-gauge__track {
+  animation: pop 0.4s steps(4);
+  background: repeating-linear-gradient(45deg, #2a2338 0 4px, #241e31 4px 8px);
+}
+
+/* 집중 감시 중: 화면 가장자리가 아주 살짝 어두워짐 */
+.jeon-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0 rgba(30, 20, 40, 0);
+  transition: box-shadow 300ms ease;
+}
+.kite-stage.is-watching .jeon-vignette {
+  box-shadow: inset 0 0 40px 10px rgba(30, 20, 40, 0.38);
+}
+
+/* 후반부 안내 */
+.jeon-notice {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 38%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  padding: 7px 12px;
+  font-size: 13px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  pointer-events: none;
+  animation: pop 0.3s steps(4);
+  z-index: 2;
+}
+
+/* 점수·성공·의심 팝업 */
+.jeon-plus--success { color: #fff6c8; font-size: 16px; }
+.jeon-plus--penalty { color: #ff9a8a; font-size: 12px; }
+.jeon-plus--score { font-size: 13px; }
+
+.jeon-scold--oppa { color: var(--ink); background: #e8f0ff; }
+.jeon-scold.is-busted { color: #fff; background: var(--red); font-size: 14px; }
+.jeon-cause {
+  margin: 0;
+  font-size: 12px;
+  color: var(--red-dark);
+}
+.banner--clear { background: #5f9447; }
+
+/* 시작 화면: 전 종류 안내 */
+.jeon-menu {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 11px;
+}
+.jeon-menu li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 5px;
+}
+.jeon-menu small {
+  grid-column: 2;
+  font-size: 10px;
+  color: var(--ink-soft);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jeon-status--alert, .jeon-time__value.is-low, .jeon-plus, .jeon-scold, .jeon-count b { animation: none; }
+  .jeon-status--alert, .jeon-time__value.is-last5, .jeon-notice, .jeon-plus, .jeon-scold, .jeon-count b { animation: none; }
 }
 
 @media (max-height: 620px) {
