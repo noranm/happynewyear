@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COUNTDOWN_DURATION, FOCUS, GAME, JEON_TYPES, KID, MOM_LINES, OPPA, SUSPICION, WORLD, tickInterval } from './constants';
+import { BASKET, COUNTDOWN_DURATION, FOCUS, FRESH, GAME, JEON_TYPES, KID, MOM_LINES, OPPA, OVEREAT, REFILL, SUSPICION, WORLD, tickInterval } from './constants';
 import {
   createSim,
   focusGap,
@@ -7,8 +7,9 @@ import {
   isEating,
   isMouthFull,
   isWatching,
-  nearestSlot,
+  refillOnFocus,
   remainingCount,
+  remainingOf,
   startGame,
   stepSim,
   type FrameInput,
@@ -71,25 +72,24 @@ describe('전 · 먹기 판정', () => {
     for (let t = 1; t < JEON_TYPES.length; t++) expect(avg(t)).toBeGreaterThan(avg(t - 1));
   });
 
-  it('한 자리에 머물면 손 닿는 전만 먹을 수 있고, 다른 종류를 먹으려면 움직여야 한다', () => {
+  it('한 자리에 머물러 계속 먹으면: 손 닿는 1~2종만 먹다가 들킨다 (과다 섭취 또는 의심도 100)', () => {
     const sim = toPlay();
     sim.kid.x = WORLD.MID;
     const can = reachableFrom(sim, sim.kid.x);
     run(sim, 30, () => hold);
-    expect(sim.eaten).toBe(can);
-    expect(nearestSlot(sim, sim.kid.x)).toBe(-1);
+    expect(sim.eaten).toBeLessThan(can);
     expect(sim.byType.filter((n) => n > 0).length).toBeLessThanOrEqual(2);
-    expect(remainingCount(sim)).toBe(sim.slots.length - can);
+    expect(sim.gameOver).toBe(true);
+    expect(['overeat', 'jeon']).toContain(sim.lastCause?.kind);
   });
 
-  it('먹은 자리의 전은 다시 생기지 않는다', () => {
+  it('바구니에 보이는 전 수 = 실제 남은 수, 감시가 없으면 다시 생기지 않는다', () => {
     const sim = toPlay();
     standAt(sim, 0);
     grabOne(sim);
-    const gone = sim.slots.filter((s) => !s.has);
-    expect(gone).toHaveLength(1);
+    expect(remainingCount(sim)).toBe(sim.slots.length - 1);
     run(sim, 10);
-    expect(sim.slots.filter((s) => !s.has)).toHaveLength(1);
+    expect(remainingCount(sim)).toBe(sim.slots.length - 1);
   });
 
   it('입에 전이 있는 동안 버튼을 연타해도 새 전을 집지 않는다', () => {
@@ -136,12 +136,14 @@ describe('의심도', () => {
     }
   });
 
-  it('입을 비우고 기다리면 초당 5씩 내려가고, 0 아래로는 안 내려간다', () => {
+  it('입이 빈 뒤 1초가 지나야 내려가기 시작하고, 그 뒤 초당 3씩, 0 아래로는 안 내려간다', () => {
     const sim = toPlay();
     sim.suspicion = 20;
-    run(sim, 2);
-    expect(sim.suspicion).toBeCloseTo(10, 0);
-    run(sim, 5);
+    run(sim, SUSPICION.DECAY_DELAY * 0.9);
+    expect(sim.suspicion).toBe(20);
+    run(sim, SUSPICION.DECAY_DELAY * 0.1 + 2);
+    expect(sim.suspicion).toBeCloseTo(20 - SUSPICION.DECAY_PER_SEC * 2, 0);
+    run(sim, 10);
     expect(sim.suspicion).toBe(0);
   });
 
@@ -269,7 +271,7 @@ describe('집중 감시', () => {
       const ev = run(sim, GAME.DURATION, () => idle, seededRng(seed));
       const n = ev.filter((e) => e === 'focus').length;
       expect(n).toBeGreaterThanOrEqual(5);
-      expect(n).toBeLessThanOrEqual(11);
+      expect(n).toBeLessThanOrEqual(13);
     }
   });
 });
@@ -337,6 +339,85 @@ describe('오빠의 고자질', () => {
   });
 });
 
+describe('리필 · 갓 나온 전 · 과다 섭취', () => {
+  it('바구니는 종류별 최대 적재량만큼 자리가 있고, 처음엔 가득 차 있다', () => {
+    const sim = createSim();
+    for (let t = 0; t < JEON_TYPES.length; t++) {
+      expect(sim.slots.filter((s) => s.type === t)).toHaveLength(BASKET.MAX_PER_TYPE);
+      expect(remainingOf(sim, t)).toBe(BASKET.START_PER_TYPE);
+    }
+  });
+
+  it('모두 가득 차 있으면 리필 없이 감시만', () => {
+    const sim = toPlay();
+    const ev: SimEvent[] = [];
+    refillOnFocus(sim, () => 0.5, ev);
+    expect(ev).not.toContain('refill');
+    expect(remainingCount(sim)).toBe(sim.slots.length);
+  });
+
+  it('집중 감시가 시작되면 가득 차지 않은 한 종류를 2~4개 채운다 (최대 적재량 초과 없음)', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const sim = toPlay();
+      // 동태전 5개, 꼬치전 1개를 비움
+      sim.slots.filter((s) => s.type === 1).slice(0, 5).forEach((s) => (s.has = false));
+      sim.slots.filter((s) => s.type === 3).slice(0, 1).forEach((s) => (s.has = false));
+      sim.mom.nextFocusIn = 0.01;
+      const ev = run(sim, 0.1, () => idle, seededRng(seed));
+      expect(ev.filter((e) => e === 'focus')).toHaveLength(1);
+      expect(ev.filter((e) => e === 'refill')).toHaveLength(1);
+      const r = sim.lastRefill!;
+      expect([1, 3]).toContain(r.type);
+      expect(r.count).toBeGreaterThanOrEqual(1);
+      expect(r.count).toBeLessThanOrEqual(REFILL.MAX);
+      if (r.type === 1) expect(r.count).toBeGreaterThanOrEqual(REFILL.MIN);
+      for (let t = 0; t < JEON_TYPES.length; t++) expect(remainingOf(sim, t)).toBeLessThanOrEqual(BASKET.MAX_PER_TYPE);
+      expect(sim.slots.filter((s) => s.fresh)).toHaveLength(r.count);
+    }
+  });
+
+  it('갓 나온 전은 점수 ×1.5, 의심도 ×1.3', () => {
+    const sim = toPlay();
+    sim.slots.filter((s) => s.type === 5).forEach((s) => (s.fresh = true));
+    standAt(sim, 5);
+    grabOne(sim);
+    expect(sim.kid.mouthFresh).toBe(true);
+    expect(sim.suspicion).toBe(Math.round(JEON_TYPES[5].suspicion * FRESH.SUSPICION_MULT));
+    run(sim, 1);
+    expect(sim.score).toBe(Math.round(JEON_TYPES[5].score * FRESH.SCORE_MULT));
+  });
+
+  it('과다 섭취: 최대 8개 중 3개 남기면 괜찮고, 2개가 되면 의심도와 관계없이 즉시 탈락 + 종류별 대사', () => {
+    const sim = toPlay();
+    const t = 1;
+    sim.slots.filter((s) => s.type === t).slice(0, 4).forEach((s) => (s.has = false)); // 4개 남음
+    standAt(sim, t);
+    grabOne(sim); // 3개 남음 (37.5%) → 괜찮음
+    expect(sim.gameOver).toBe(false);
+    run(sim, 1.2);
+    standAt(sim, t);
+    const ev = grabOne(sim); // 2개 남음 (25%) → 탈락
+    expect(ev).toContain('overeat');
+    expect(sim.gameOver).toBe(true);
+    expect(sim.suspicion).toBeLessThan(SUSPICION.MAX);
+    expect(sim.lastCause).toEqual({ kind: 'overeat', type: t });
+    expect(sim.mom.line).toBe(JEON_TYPES[t].overeatLine);
+  });
+
+  it('리필되면 잔여 비율이 회복되어 다시 먹을 수 있고, 최대 적재량은 늘지 않는다', () => {
+    const sim = toPlay();
+    const t = 2;
+    sim.slots.filter((s) => s.type === t).slice(0, 5).forEach((s) => (s.has = false)); // 3개 남음
+    // 이 종류만 비어 있으니 리필 대상은 반드시 이 종류
+    const ev: SimEvent[] = [];
+    refillOnFocus(sim, () => 0.99, ev);
+    expect(remainingOf(sim, t)).toBe(3 + REFILL.MAX);
+    refillOnFocus(sim, () => 0.99, ev);
+    expect(remainingOf(sim, t)).toBe(BASKET.MAX_PER_TYPE);
+    expect(sim.slots.filter((s) => s.type === t)).toHaveLength(BASKET.MAX_PER_TYPE);
+  });
+});
+
 describe('종료 · 재시작 · 밸런스', () => {
   /** 의심도를 보며 먹는 플레이어 흉내: 감시 예고가 보이면 멈추고, 의심도가 높으면 쉰다 */
   function careful(limit: number) {
@@ -349,7 +430,9 @@ describe('종료 · 재시작 · 밸런스', () => {
       let bestD = Infinity;
       s.slots.forEach((q, i) => {
         const d = Math.abs(q.x - s.kid.x);
-        if (q.has && d < bestD) {
+        // 과다 섭취를 피해, 먹어도 30% 위로 남는 종류만
+        const safe = (remainingOf(s, q.type) - 1) / BASKET.MAX_PER_TYPE > OVEREAT.RATIO;
+        if (q.has && safe && d < bestD) {
           best = i;
           bestD = d;
         }
@@ -371,7 +454,8 @@ describe('종료 · 재시작 · 밸런스', () => {
     const sim = playFull(5, careful(55));
     expect(sim.cleared).toBe(true);
     expect(sim.eaten).toBe(sim.byType.reduce((a, b) => a + b, 0));
-    expect(sim.score).toBe(sim.byType.reduce((a, n, i) => a + n * JEON_TYPES[i].score, 0));
+    // 갓 나온 전을 먹으면 기본 점수보다 더 받는다
+    expect(sim.score).toBeGreaterThanOrEqual(sim.byType.reduce((a, n, i) => a + n * JEON_TYPES[i].score, 0));
   });
 
   it('쉬지 않고 계속 먹기만 하면 의심도 100으로 실패한다', () => {
@@ -381,16 +465,17 @@ describe('종료 · 재시작 · 밸런스', () => {
     }
   });
 
-  it('의심도를 관리하며 먹으면 대부분 성공하고 점수도 꽤 난다', () => {
+  it('의심도를 관리하며 먹으면 대체로 성공하고 점수도 난다 (그래도 쉽지는 않음)', () => {
     let ok = 0;
     let score = 0;
-    for (let seed = 1; seed <= 12; seed++) {
-      const sim = playFull(seed * 17, careful(55));
+    const N = 20;
+    for (let seed = 1; seed <= N; seed++) {
+      const sim = playFull(seed * 17, careful(50));
       if (sim.cleared) ok++;
       score += sim.score;
     }
-    expect(ok).toBeGreaterThanOrEqual(10);
-    expect(score / 12).toBeGreaterThanOrEqual(300);
+    expect(ok / N).toBeGreaterThanOrEqual(0.55);
+    expect(score / N).toBeGreaterThanOrEqual(250);
   });
 
   it('끝난 뒤에는 모든 이벤트·타이머가 멈춘다', () => {
@@ -442,6 +527,7 @@ describe('종료 · 재시작 · 밸런스', () => {
   it('남은 시간 표기와 점수 칭호', () => {
     expect(formatClock(60)).toBe('00:60');
     const r = applyGame({ ...createStats(), best: 100 }, { score: 450, eaten: 14, byType: [3, 3, 2, 2, 2, 2], cleared: true, lastCause: null, suspicion: 20 });
+    expect(r.next?.remaining).toBe(50);
     expect(r.isNewBest).toBe(true);
     expect(r.title).toEqual(titleFor(450));
   });

@@ -20,9 +20,11 @@ export const GAME = {
 export const SUSPICION = {
   MAX: 100,
   /** 전을 먹지 않고 입이 비어 있을 때 초당 감소량 */
-  DECAY_PER_SEC: 5,
+  DECAY_PER_SEC: 3,
+  /** 입이 빈 뒤 이 시간이 지나야 감소가 시작된다 (먹고 바로 쉬는 반복을 덜 유리하게) */
+  DECAY_DELAY: 1.0,
   /** 집중 감시 중 적발 (집중 감시 1회당 최대 한 번) */
-  FOCUS_CAUGHT: 30,
+  FOCUS_CAUGHT: 40,
   /** 오빠의 고자질 */
   OPPA_TATTLE: 25,
   /** 이 시점(초)부터 게이지와 수치를 숨긴다 (내부 값은 그대로) */
@@ -41,6 +43,7 @@ export const MOM_LINES = {
   MID_LINE: '무슨 소리가 나는데?',
   HIGH_LINE: '아까부터 뭔가 수상한데…',
   BUSTED_LINE: '너 전 몰래 먹었지?!',
+  /** (과다 섭취 탈락 대사는 JEON_TYPES의 overeatLine) */
   /** 같은 단계에서 다시 말하기까지 최소 간격 */
   COOLDOWN: 8,
   /** 말풍선이 떠 있는 시간 */
@@ -60,15 +63,17 @@ export interface JeonType {
   noise: Noise;
   score: number;
   suspicion: number;
+  /** 이 전이 너무 줄어 들켰을 때 엄마 대사 */
+  overeatLine: string;
 }
 
 export const JEON_TYPES: readonly JeonType[] = [
-  { id: 'hobak', name: '애호박전', eat: 0.5, noise: 'none', score: 10, suspicion: 5 },
-  { id: 'dongtae', name: '동태전', eat: 0.8, noise: 'none', score: 20, suspicion: 8 },
-  { id: 'donggeurang', name: '동그랑땡', eat: 1.15, noise: 'small', score: 30, suspicion: 10 },
-  { id: 'kkochi', name: '꼬치전', eat: 1.15, noise: 'small', score: 40, suspicion: 12 },
-  { id: 'kimchi', name: '김치전', eat: 0.8, noise: 'crunch', score: 40, suspicion: 15 },
-  { id: 'gamja', name: '감자전', eat: 0.5, noise: 'crunch', score: 50, suspicion: 20 },
+  { id: 'hobak', name: '애호박전', eat: 0.5, noise: 'none', score: 10, suspicion: 5, overeatLine: '애호박전이 왜 이렇게 없어?!' },
+  { id: 'dongtae', name: '동태전', eat: 0.8, noise: 'none', score: 20, suspicion: 8, overeatLine: '동태전 누가 다 먹었어?!' },
+  { id: 'donggeurang', name: '동그랑땡', eat: 1.15, noise: 'small', score: 30, suspicion: 10, overeatLine: '동그랑땡이 왜 이렇게 없어?!' },
+  { id: 'kkochi', name: '꼬치전', eat: 1.15, noise: 'small', score: 40, suspicion: 12, overeatLine: '꼬치전이 다 어디 갔어?!' },
+  { id: 'kimchi', name: '김치전', eat: 0.8, noise: 'crunch', score: 40, suspicion: 15, overeatLine: '김치전 누가 다 먹었어?!' },
+  { id: 'gamja', name: '감자전', eat: 0.5, noise: 'crunch', score: 50, suspicion: 20, overeatLine: '감자전이 벌써 이것뿐이야?!' },
 ];
 
 // ───────── 아이 · 먹기 ─────────
@@ -91,15 +96,39 @@ export const KID = {
   SMUG_TIME: 2.4,
 } as const;
 
-/** 완성된 전을 담은 둥근 대나무 소쿠리 하나. 전은 고정 위치의 개별 객체이고, 먹으면 사라진다 (리필 없음). */
+/**
+ * 완성된 전을 담은 둥근 대나무 소쿠리 하나 (화면 맨 앞).
+ * 전은 고정 위치의 개별 객체: 먹으면 그 자리만 비고, 집중 감시 때 엄마가 한 종류를 다시 채운다.
+ */
 export const BASKET = {
   CX: 56,
-  RX: 42,
-  RY: 14,
+  RX: 44,
+  RY: 16,
   /** 종류별 무더기 중심 x (JEON_TYPES 순서) */
-  GROUP_X: [24, 37, 50, 63, 76, 89],
-  GROUP_HALF: 4.5,
-  PER_GROUP: 5,
+  GROUP_X: [22, 36, 50, 63, 77, 91],
+  GROUP_HALF: 5,
+  /** 종류별 최대 적재량 (자리 수). 리필해도 이보다 늘지 않는다 */
+  MAX_PER_TYPE: 8,
+  /** 시작할 때 종류별 개수 */
+  START_PER_TYPE: 8,
+} as const;
+
+/** 집중 감시가 시작될 때 함께 일어나는 리필 (별도 이벤트·대기·페널티 없음) */
+export const REFILL = {
+  /** 집중 감시 1회당 한 종류, 이 범위에서 무작위 개수 (최대 적재량까지만) */
+  MIN: 2,
+  MAX: 4,
+} as const;
+
+/** 갓 나온 전: 리필된 전은 김이 나며, 점수와 의심도가 모두 크다 (이동해서 노릴 이유) */
+export const FRESH = {
+  SCORE_MULT: 1.5,
+  SUSPICION_MULT: 1.3,
+} as const;
+
+/** 특정 전 과다 섭취: 먹은 직후 그 종류의 (남은 개수 / 최대 적재량)이 이 값 이하이면 즉시 탈락 */
+export const OVEREAT = {
+  RATIO: 0.3,
 } as const;
 
 // ───────── 엄마 · 집중 감시 ─────────
@@ -123,16 +152,17 @@ export const MOM_POSE = {
  */
 export const FOCUS = {
   /** 다음 집중 감시까지 간격: 경과 시간에 따라 GAP_EARLY → GAP_LATE 로 완만하게 */
-  GAP_EARLY: [5.0, 9.0],
-  GAP_LATE: [4.2, 8.0],
+  GAP_EARLY: [3.5, 7.0],
+  GAP_LATE: [3.5, 7.0],
   /** 게임 시작 후 첫 감시까지 */
-  FIRST: [3.5, 6.0],
-  STOP: 0.3,
-  SUSPECT: 0.4,
-  RISE: 0.25,
-  SWEEP: 1.0,
-  STARE_MIN: 0.8,
-  STARE_MAX: 1.6,
+  FIRST: [3.0, 5.0],
+  STOP: 0.4,
+  SUSPECT: 0.55,
+  RISE: 0.3,
+  /** 판정 시간 = SWEEP + STARE (1~2초 무작위) */
+  SWEEP: 0.6,
+  STARE_MIN: 0.4,
+  STARE_MAX: 1.4,
   /** 들켰을 때 엄마가 화내는 시간 (그동안 판정 없음) */
   CAUGHT_REACT: 1.3,
 } as const;
@@ -162,11 +192,11 @@ export const OPPA = {
 /** 칭호 (최종 점수 기준) */
 export const TITLES = [
   { min: 0, name: '아기 생쥐' },
-  { min: 200, name: '꼬마 전 도둑' },
-  { min: 400, name: '날쌘 손가락' },
-  { min: 600, name: '눈치 백단' },
-  { min: 800, name: '명절 전 도둑 대장' },
-  { min: 1000, name: '전설의 전 사냥꾼' },
+  { min: 100, name: '꼬마 전 도둑' },
+  { min: 250, name: '날쌘 손가락' },
+  { min: 400, name: '눈치 백단' },
+  { min: 500, name: '명절 전 도둑 대장' },
+  { min: 600, name: '전설의 전 사냥꾼' },
 ] as const;
 
 // ───────── 소리 ─────────

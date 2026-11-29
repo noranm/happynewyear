@@ -111,12 +111,16 @@ const FRY_CYCLE = 4.5;
 /** 아래(가장 가까운 아이)부터 쌓아 올려 원근 순서를 고정한다. 남는 높이는 벽으로 간다. */
 export function sceneLayout(H: number) {
   const extra = Math.max(0, H - 172);
-  const kidFeet = H - 9 - Math.round(extra * 0.06);
-  const basketY = kidFeet - 31 - Math.round(extra * 0.06);
-  const panY = basketY - 31 - Math.round(extra * 0.06); // 프라이팬 중심 줄
-  const panTop = panY - PAN.H / 2;
-  const momTop = panTop - 42;
-  return { kidFeet, basketY, panY, panTop, momTop, wallBottom: momTop + 22 };
+  // 아이가 화면 맨 앞 (가장 가까움): 소쿠리를 향해 무릎 꿇고 앉은 비스듬한 뒷모습
+  const kidFeet = H - 5 - Math.round(extra * 0.05);
+  const kidTop = kidFeet - KID_H;
+  // 아이 바로 앞에 소쿠리: 아이 머리가 소쿠리 앞쪽 테두리에 살짝 겹친다
+  const basketY = kidTop + 12 - BASKET.RY - Math.round(extra * 0.04);
+  // 소쿠리 너머로 팬, 그 너머에 엄마
+  const panTop = basketY - BASKET.RY - (PAN.H + 3) + 7 - Math.round(extra * 0.04);
+  const panY = panTop + PAN.H / 2;
+  const momTop = panTop - 44;
+  return { kidFeet, kidTop, basketY, panY, panTop, momTop, wallBottom: momTop + 22 };
 }
 type Layout = ReturnType<typeof sceneLayout>;
 
@@ -145,7 +149,7 @@ export class Renderer {
   }
 
   private kidSprite(look: KidLook) {
-    const key = `${look.down}|${look.face}|${look.cheek}|${look.startled}|${look.smug}|${look.frame}`;
+    const key = `${look.pose}|${look.frame}`;
     let c = this.kidCache.get(key);
     if (!c) this.kidCache.set(key, (c = buildKid(look).toCanvas()));
     return c;
@@ -476,6 +480,7 @@ export class Renderer {
     this.drawBasket(sim, L);
     this.drawOppa(sim, L);
     this.drawKid(sim, L);
+    this.drawKidEffects(sim, L);
     this.drawParticles(dt, sim.paused);
     this.drawSignals(sim, face);
 
@@ -808,7 +813,24 @@ export class Renderer {
       if (!s.has) return;
       this.jeon(s.type, s.x, cy + s.dy, s.variant);
       if (i === target && Math.floor(sim.clock * 3) % 2) this.R(s.x, cy + s.dy - 4, 1, 1, P.white);
+      // 갓 나온 전: 하얀 김이 모락모락 + 윤기
+      if (s.fresh) {
+        const ph = (sim.clock * 1.6 + s.x * 0.37) % 1;
+        const sx = s.x + Math.round(Math.sin(sim.clock * 3 + s.x) * 1);
+        this.R(sx, cy + s.dy - 4 - Math.round(ph * 6), 1, 2, `rgba(255,255,255,${(0.85 * (1 - ph)).toFixed(2)})`);
+        this.R(s.x - 2, cy + s.dy - 1, 1, 1, '#fffbe8');
+      }
     });
+    // 방금 리필된 종류: 반짝 뿅
+    const r = sim.lastRefill;
+    if (r && r.t < 0.7 && sim.phase === 'play') {
+      const gx = BASKET.GROUP_X[r.type];
+      for (let i = 0; i < 6; i++) {
+        if ((Math.floor(r.t * 14) + i) % 2) continue;
+        const a = (i / 6) * Math.PI * 2;
+        this.R(Math.round(gx + Math.cos(a) * (6 + r.t * 8)), Math.round(cy + Math.sin(a) * (3 + r.t * 4)), 1, 1, P.yellow);
+      }
+    }
     for (let dy = ry - 3; dy <= ry; dy++) {
       const hw = Math.round(rx * Math.sqrt(Math.max(0, 1 - (dy / (ry + 0.5)) ** 2)));
       this.R(cx - hw, cy + dy, hw * 2 + 1, 1, dy === ry ? mix(P.basket, '#3b2620', 0.45) : dy === ry - 3 ? P.basketLight : P.basket);
@@ -824,9 +846,9 @@ export class Renderer {
     const pose: OppaPose = o.phase === 'point' ? 'point' : Math.floor(sim.clock * 8) % 2 ? 'walkA' : 'walkB';
     const img = this.oppaSprites[pose];
     const x = Math.round(o.x) - Math.floor(OPPA_W / 2);
-    const y = L.kidFeet - 2 - OPPA_H + (pose === 'walkA' ? 0 : pose === 'walkB' ? 1 : 0);
+    const y = L.kidFeet - 3 - OPPA_H + (pose === 'walkA' ? 0 : pose === 'walkB' ? 1 : 0);
     this.ctx.fillStyle = 'rgba(60,40,30,0.22)';
-    this.ctx.fillRect(x + 5, L.kidFeet - 3, OPPA_W - 10, 2);
+    this.ctx.fillRect(x + 5, L.kidFeet - 4, OPPA_W - 10, 2);
     const facingRight = o.phase === 'point' ? sim.kid.x >= o.x : o.dir > 0;
     if (facingRight) this.ctx.drawImage(img, x, y);
     else {
@@ -838,56 +860,74 @@ export class Renderer {
     }
   }
 
+  /** 지금 아이 동작 */
+  private kidPose(sim: Sim): KidLook {
+    const k = sim.kid;
+    const frame: 0 | 1 = Math.floor(sim.clock * 4) % 2 ? 1 : 0;
+    if (sim.phase === 'end' || sim.phase === 'result') {
+      if (sim.gameOver) return { pose: 'busted', frame: 0 };
+      if (sim.cleared) return { pose: 'joy', frame };
+    }
+    if (k.stun > 0) return { pose: 'panic', frame: 0 };
+    if (k.eat === 'chew') return { pose: Math.floor(sim.clock * 7) % 2 ? 'chewB' : 'chewA', frame: 0 };
+    if (k.eat === 'swallow') return { pose: 'swallow', frame: 0 };
+    if (k.headDown || k.eat === 'reach') return { pose: 'duck', frame: 0 };
+    if (k.smug) return { pose: k.smug, frame };
+    if (k.moving) return { pose: 'walk', frame: Math.floor(sim.clock * 8) % 2 ? 1 : 0 };
+    return { pose: 'idle', frame: 0 };
+  }
+
   /**
-   * 아이: 버튼을 누르면 고개를 살짝 숙이고(전이 하나 사라짐) → 고개를 돌려 볼 빵빵 → 오물오물 → 꿀꺽.
-   * 팔을 뻗는 동작은 없다. 손을 떼면 고개를 들어 모르는 척.
+   * 아이: 화면 맨 앞에서 소쿠리를 향해 앉은 비스듬한 뒷모습 (옆얼굴이 살짝 보임).
+   * 버튼을 누르면 몸을 숙여 소쿠리 앞 테두리를 짚고(전이 하나 사라짐) → 고개를 돌려 볼 빵빵 오물오물 → 꿀꺽. 팔을 길게 뻗지 않는다.
    */
   private drawKid(sim: Sim, L: Layout) {
-    const k = sim.kid;
-    let x = Math.round(k.x) - Math.floor(KID_W / 2);
-    let y = L.kidFeet - KID_H;
-    if (k.moving) y -= Math.floor(sim.clock * 16) % 2;
-    const startled = k.stun > 0;
-    if (startled) x += Math.floor(sim.clock * 30) % 2 ? 1 : -1;
-
-    const chewing = k.eat === 'chew';
-    const swallowing = k.eat === 'swallow';
-    const frame: 0 | 1 = Math.floor(sim.clock * 4) % 2 ? 1 : 0;
-    const look: KidLook = {
-      down: k.headDown || k.eat === 'reach',
-      face: chewing || swallowing ? 'side' : 'back',
-      cheek: chewing ? (Math.floor(sim.clock * 7) % 2 ? 2 : 1) : 0,
-      startled,
-      smug: k.smug,
-      frame: k.smug ? frame : 0,
-    };
+    const look = this.kidPose(sim);
+    let x = Math.round(sim.kid.x) - Math.floor(KID_W / 2);
+    // 먹을 때는 소쿠리 쪽으로 몸을 쑥 숙인다 (팔을 뻗지 않음)
+    const y = L.kidTop + (look.pose === 'walk' ? look.frame : look.pose === 'duck' ? -3 : 0);
+    if (look.pose === 'panic' || (look.pose === 'busted' && sim.phaseTime < 0.6)) x += Math.floor(sim.clock * 30) % 2 ? 1 : -1;
     this.ctx.fillStyle = 'rgba(60,40,30,0.25)';
-    this.ctx.fillRect(x + 4, L.kidFeet - 1, KID_W - 8, 2);
+    this.ctx.fillRect(x + 6, L.kidFeet - 1, KID_W - 12, 2);
     this.ctx.drawImage(this.kidSprite(look), x, y);
-    if (swallowing) {
-      this.R(x + 21, y + 17, 2, 1, P.white);
-      this.R(x + 22, y + 18, 1, 1, P.white);
-    }
-    // 바삭한 전은 씹을 때 부스러기가 톡톡
-    if (chewing && k.mouthType >= 0 && JEON_TYPES[k.mouthType].noise === 'crunch' && Math.floor(sim.clock * 10) % 3 === 0) {
-      this.R(x + 25, y + 10 + (Math.floor(sim.clock * 10) % 2), 1, 1, '#f2cf6e');
-    }
+  }
 
+  /** 아이 머리 위 연출: 휘파람 음표, 당황 땀, 감시 예고 중 식은땀, 성공 반짝이, 바삭 부스러기 */
+  private drawKidEffects(sim: Sim, L: Layout) {
+    const k = sim.kid;
+    const look = this.kidPose(sim);
+    const x = Math.round(k.x) - Math.floor(KID_W / 2);
+    const y = L.kidTop;
+    if (look.pose === 'chewA' || look.pose === 'chewB') {
+      if (k.mouthType >= 0 && JEON_TYPES[k.mouthType].noise === 'crunch' && Math.floor(sim.clock * 10) % 3 === 0) {
+        this.R(x + KID_W - 3, y + 16 + (Math.floor(sim.clock * 10) % 2), 1, 1, '#f2cf6e');
+        this.R(x + 2, y + 17, 1, 1, '#f2cf6e');
+      }
+    }
+    if (look.pose === 'swallow') {
+      this.R(x + KID_W / 2 - 1, y + 24, 3, 1, P.white);
+      this.R(x + KID_W / 2, y + 25, 1, 1, P.white);
+    }
+    if (look.pose === 'joy') {
+      for (let i = 0; i < 4; i++) {
+        if ((Math.floor(sim.clock * 6) + i) % 2) continue;
+        const a = (i / 4) * Math.PI * 2 + sim.clock;
+        this.R(Math.round(k.x + Math.cos(a) * 18), Math.round(y + 8 + Math.sin(a) * 10), 1, 1, P.yellow);
+      }
+    }
     if (sim.phase !== 'play') return;
-    // 시치미 연출: 휘파람 음표 / 발끝 톡톡 먼지
     if (k.smug === 'whistle') {
       const t = k.smugT;
-      this.glyph(t % 0.8 < 0.4 ? GLYPH_NOTE : GLYPH_NOTE2, x + 24, y + 2 - Math.round((t % 0.8) * 8), P.ink);
-    } else if (k.smug === 'toeTap' && frame) {
-      this.R(x + 22, L.kidFeet - 2, 1, 1, '#e8d9c0');
-      this.R(x + 24, L.kidFeet - 3, 1, 1, '#e8d9c0');
+      this.glyph(t % 0.8 < 0.4 ? GLYPH_NOTE : GLYPH_NOTE2, x + KID_W - 2, y + 4 - Math.round((t % 0.8) * 8), P.ink);
+    } else if (k.smug === 'toeTap' && Math.floor(sim.clock * 4) % 2) {
+      this.glyph(GLYPH_NOTE, x - 4, y + 2, P.ink);
     }
-    if (startled) {
-      this.bubble(x + 14, y - 12, GLYPH_EX, P.red, P.white);
-      this.sweat(x + 25, y + 2, sim.clock);
+    if (look.pose === 'panic') {
+      this.bubble(x + KID_W / 2, y - 12, GLYPH_EX, P.red, P.white);
+      this.sweat(x + KID_W - 2, y + 4, sim.clock);
     } else if (isEating(sim) && isFocus(sim.mom.state) && sim.mom.state !== 'focusSweep' && sim.mom.state !== 'focusStare') {
       // 감시 예고 중인데 아직 먹고 있음: 식은땀
-      this.sweat(x + 25, y + 2, sim.clock);
+      this.sweat(x + KID_W - 2, y + 4, sim.clock);
     }
   }
 

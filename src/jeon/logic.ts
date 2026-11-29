@@ -1,7 +1,9 @@
 // 게임 규칙. 화면·입력과 분리된 순수 상태 기계라 테스트로 검증할 수 있다.
 //
 // 핵심: 의심도 관리 + 전 종류 선택 + 먹는 타이밍
-//  - 바구니의 전은 고정 위치의 개별 객체. 손 닿는 범위의 전만 먹을 수 있고, 먹으면 사라진다 (리필 없음).
+//  - 바구니의 전은 고정 위치의 개별 객체. 손 닿는 범위의 전만 먹을 수 있고, 먹으면 그 자리만 빈다.
+//  - 집중 감시가 시작될 때 엄마가 한 종류를 2~4개 다시 채운다. 새로 채운 '갓 나온 전'은 점수·의심도 모두 크다.
+//  - 한 종류를 너무 많이 먹어 (남은 개수 / 최대 적재량)이 30% 이하가 되면 엄마가 바로 눈치챈다 (즉시 탈락).
 //  - 전을 입에 넣는 순간 그 종류의 의심도가 한 번 오른다. 입을 비우고 기다리면 초당 내려간다.
 //  - 엄마는 불규칙한 간격으로 집중 감시를 한다 (의심도와 무관). 판정 중 먹고 있거나 입에 전이 있으면 +30 (1회당 한 번).
 //  - 오빠가 (게임의 70%에서) 한 번 지나가며, 그때 먹고 있으면 고자질한다 (+25).
@@ -18,7 +20,10 @@ import {
   MOM_LINES,
   MOM_POSE,
   BASKET,
+  FRESH,
   OPPA,
+  OVEREAT,
+  REFILL,
   AUDIO,
   SUSPICION,
   WORLD,
@@ -46,7 +51,7 @@ export type SmugPose = (typeof SMUG_POSES)[number];
 export type OppaPhase = 'none' | 'wait' | 'walk' | 'point' | 'done';
 
 /** 마지막으로 의심도를 올린 원인 (실패 연출용) */
-export type Cause = { kind: 'jeon'; type: number } | { kind: 'focus' } | { kind: 'oppa' } | null;
+export type Cause = { kind: 'jeon'; type: number } | { kind: 'focus' } | { kind: 'oppa' } | { kind: 'overeat'; type: number } | null;
 
 export interface FrameInput {
   /** 전 먹기 버튼을 누르고 있는가 (누르는 동안 고개를 숙임) */
@@ -63,6 +68,7 @@ export type SimEvent =
   | 'grab'
   | 'swallow'
   | 'focus'
+  | 'refill'
   | 'focusClear'
   | 'whistle'
   | 'caught'
@@ -72,6 +78,7 @@ export type SimEvent =
   | 'step'
   | 'tattle'
   | 'busted'
+  | 'overeat'
   | 'cleared'
   | 'end'
   | 'result';
@@ -85,8 +92,10 @@ export interface Slot {
   dy: number;
   /** 모양 변주 (뒤집기·기울기 조합, 그리기용) */
   variant: number;
-  /** 아직 바구니에 있는가 (먹으면 false, 다시 채워지지 않음) */
+  /** 아직 바구니에 있는가 (먹으면 false, 리필되면 다시 true) */
   has: boolean;
+  /** 리필로 갓 나온 전 (김이 남, 점수·의심도 ×) */
+  fresh: boolean;
 }
 
 export interface Sim {
@@ -98,6 +107,10 @@ export interface Sim {
   /** 초시계 째깍 / 심장 박동 타이머 */
   tickT: number;
   beatT: number;
+  /** 입이 비고 먹지 않은 채 지난 시간 (의심도 감소 시작 지연용) */
+  calmT: number;
+  /** 마지막 리필 (연출용): 종류, 개수, 경과 */
+  lastRefill: { type: number; count: number; t: number } | null;
 
   /** 엄마의 의심도 0~100 */
   suspicion: number;
@@ -116,6 +129,8 @@ export interface Sim {
     /** 씹기·삼키기 경과 */
     chew: number;
     mouthType: number;
+    /** 입에 든 전이 갓 나온 전인가 */
+    mouthFresh: boolean;
     stun: number;
     /** 시치미 모션 (조작하면 즉시 해제) */
     smug: SmugPose | null;
@@ -179,12 +194,13 @@ function createSlots(): Slot[] {
   BASKET.GROUP_X.forEach((gx, type) => {
     let placed = 0;
     let tries = 0;
-    while (placed < BASKET.PER_GROUP && tries++ < 500) {
+    // 종류마다 최대 적재량만큼 자리를 만들고, 시작 개수만 채워 둔다
+    while (placed < BASKET.MAX_PER_TYPE && tries++ < 800) {
       const x = gx + (seeded(seed++) * 2 - 1) * BASKET.GROUP_HALF;
       const dy = (seeded(seed++) * 2 - 1) * (BASKET.RY - 5);
       const inside = ((x - BASKET.CX) / (BASKET.RX - 6)) ** 2 + (dy / (BASKET.RY - 4)) ** 2 <= 1;
       if (!inside) continue;
-      slots.push({ type, x: Math.round(x), dy: Math.round(dy), variant: Math.floor(seeded(seed++) * 6), has: true });
+      slots.push({ type, x: Math.round(x), dy: Math.round(dy), variant: Math.floor(seeded(seed++) * 6), has: placed < BASKET.START_PER_TYPE, fresh: false });
       placed++;
     }
   });
@@ -200,10 +216,12 @@ export function createSim(): Sim {
     elapsed: 0,
     tickT: 0,
     beatT: 0,
+    calmT: 0,
+    lastRefill: null,
     suspicion: 0,
     gaugeHidden: false,
     lastCause: null,
-    kid: { x: KID.START_X, moving: false, headDown: false, eat: 'idle', reach: 0, slot: -1, chew: 0, mouthType: -1, stun: 0, smug: null, smugT: 0 },
+    kid: { x: KID.START_X, moving: false, headDown: false, eat: 'idle', reach: 0, slot: -1, chew: 0, mouthType: -1, mouthFresh: false, stun: 0, smug: null, smugT: 0 },
     slots: createSlots(),
     mom: { state: 'cook', t: 0, duration: 999, nextFocusIn: -1, focusCaught: false, lean: 0, rise: 0, gaze: 0, line: '', lineT: 0, lineLevel: 0, lineCooldown: 0 },
     oppa: { phase: 'wait', at: -1, x: -20, dir: 1, t: 0, stepT: 0, tattled: false },
@@ -232,6 +250,10 @@ export const isMouthFull = (sim: Sim) => sim.kid.eat === 'chew' || sim.kid.eat =
 /** 먹고 있는 중 (고개 숙여 집는 중이거나 입에 전이 있음) */
 export const isEating = (sim: Sim) => sim.kid.headDown || isMouthFull(sim);
 export const remainingCount = (sim: Sim) => sim.slots.filter((s) => s.has).length;
+/** 한 종류의 남은 개수 */
+export const remainingOf = (sim: Sim, type: number) => sim.slots.filter((s) => s.type === type && s.has).length;
+/** 한 종류의 잔여 비율 (남은 개수 / 최대 적재량) */
+export const remainRatio = (sim: Sim, type: number) => remainingOf(sim, type) / BASKET.MAX_PER_TYPE;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -253,17 +275,46 @@ export function focusGap(elapsed: number, rng: Rng): number {
 /** 의심도 단계: 0 낮음 · 1 중간 · 2 높음 */
 export const suspicionLevel = (v: number) => (v >= MOM_LINES.HIGH ? 2 : v >= MOM_LINES.MID ? 1 : 0);
 
+/** 즉시 게임 오버: 엄마가 화내며 원인에 맞는 대사 */
+function bust(sim: Sim, cause: Cause, line: string, events: SimEvent[]) {
+  if (sim.gameOver) return;
+  sim.gameOver = true;
+  sim.lastCause = cause;
+  sim.mom.line = line;
+  sim.mom.lineT = 99;
+  setMom(sim, 'angry', 99);
+  events.push('busted');
+}
+
 /** 의심도를 올린다. 100 이상이면 그 자리에서 게임 오버 */
 function addSuspicion(sim: Sim, amount: number, cause: Cause, events: SimEvent[]) {
   sim.suspicion = clamp(sim.suspicion + amount, 0, SUSPICION.MAX);
   sim.lastCause = cause;
-  if (sim.suspicion >= SUSPICION.MAX && !sim.gameOver) {
-    sim.gameOver = true;
-    sim.mom.line = MOM_LINES.BUSTED_LINE;
-    sim.mom.lineT = 99;
-    setMom(sim, 'angry', 99);
-    events.push('busted');
+  if (sim.suspicion >= SUSPICION.MAX) bust(sim, cause, MOM_LINES.BUSTED_LINE, events);
+}
+
+/**
+ * 집중 감시와 함께 일어나는 리필: 가득 차지 않은 종류 중 하나를 골라 2~4개 (최대 적재량까지).
+ * 모두 가득이면 리필 없이 감시만 한다. 새로 채운 전은 '갓 나온 전'.
+ */
+export function refillOnFocus(sim: Sim, rng: Rng, events: SimEvent[]) {
+  const types = BASKET.GROUP_X.map((_, t) => t).filter((t) => remainingOf(sim, t) < BASKET.MAX_PER_TYPE);
+  if (types.length === 0) return;
+  const type = types[Math.min(types.length - 1, Math.floor(rng() * types.length))];
+  const want = REFILL.MIN + Math.min(REFILL.MAX - REFILL.MIN, Math.floor(rng() * (REFILL.MAX - REFILL.MIN + 1)));
+  const empty = sim.slots.filter((s) => s.type === type && !s.has);
+  // 빈 자리를 무작위 순서로 채운다
+  for (let i = empty.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [empty[i], empty[j]] = [empty[j], empty[i]];
   }
+  const n = Math.min(want, empty.length);
+  for (let i = 0; i < n; i++) {
+    empty[i].has = true;
+    empty[i].fresh = true;
+  }
+  sim.lastRefill = { type, count: n, t: 0 };
+  events.push('refill');
 }
 
 function setMom(sim: Sim, state: MomState, duration: number) {
@@ -272,11 +323,12 @@ function setMom(sim: Sim, state: MomState, duration: number) {
   sim.mom.duration = duration;
 }
 
-function startFocus(sim: Sim, events: SimEvent[]) {
+function startFocus(sim: Sim, rng: Rng, events: SimEvent[]) {
   sim.mom.focusCaught = false;
   sim.beatT = AUDIO.HEARTBEAT_EVERY;
   setMom(sim, 'focusStop', FOCUS.STOP);
   events.push('focus');
+  refillOnFocus(sim, rng, events);
 }
 
 /** 집중 감시가 적발 없이 끝남 → 성공 연출 (1회당 한 번). 의심도는 초기화하지 않는다 */
@@ -300,7 +352,7 @@ function stepMom(sim: Sim, dt: number, rng: Rng, events: SimEvent[]) {
   if (m.state === 'cook') {
     // 다음 집중 감시까지 카운트다운 (오빠가 지나가는 동안은 멈춤 → 겹치지 않음)
     if (sim.oppa.phase !== 'walk' && sim.oppa.phase !== 'point') m.nextFocusIn -= dt;
-    if (m.nextFocusIn <= 0) startFocus(sim, events);
+    if (m.nextFocusIn <= 0) startFocus(sim, rng, events);
   } else if (m.t >= m.duration) {
     switch (m.state) {
       case 'react':
@@ -498,14 +550,22 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
       if (k.reach >= 1) {
         const s = sim.slots[k.slot];
         if (s && s.has && Math.abs(s.x - k.x) <= KID.REACH_RANGE) {
-          // 그 자리의 전만 사라지고, 그 종류의 의심도가 한 번 오른다
+          // 그 자리의 전만 사라지고, 그 종류의 의심도가 한 번 오른다 (갓 나온 전은 더 크게)
           s.has = false;
           k.mouthType = s.type;
+          k.mouthFresh = s.fresh;
+          s.fresh = false;
           k.eat = 'chew';
           k.chew = 0;
           k.reach = 0;
           events.push('grab');
-          addSuspicion(sim, JEON_TYPES[s.type].suspicion, { kind: 'jeon', type: s.type }, events);
+          const t = JEON_TYPES[s.type];
+          addSuspicion(sim, Math.round(t.suspicion * (k.mouthFresh ? FRESH.SUSPICION_MULT : 1)), { kind: 'jeon', type: s.type }, events);
+          // 과다 섭취: 먹은 직후 그 종류가 너무 줄었으면 의심도와 관계없이 즉시 탈락
+          if (!sim.gameOver && remainRatio(sim, s.type) <= OVEREAT.RATIO + 1e-9) {
+            events.push('overeat');
+            bust(sim, { kind: 'overeat', type: s.type }, t.overeatLine, events);
+          }
         } else {
           // 손 닿는 곳에 전이 없다 → 다른 곳으로 옮겨야 함
           k.reach = 0;
@@ -528,17 +588,20 @@ function stepKid(sim: Sim, dt: number, input: FrameInput, events: SimEvent[]) {
         k.chew = 0;
         sim.eaten += 1;
         sim.byType[k.mouthType] += 1;
-        sim.score += JEON_TYPES[k.mouthType].score;
+        sim.score += Math.round(JEON_TYPES[k.mouthType].score * (k.mouthFresh ? FRESH.SCORE_MULT : 1));
         k.mouthType = -1;
+        k.mouthFresh = false;
         events.push('swallow');
       }
       break;
   }
 }
 
-/** 입을 비우고 기다리면 의심도가 내려간다 (먹는 중·입에 전이 있으면 안 내려감) */
+/** 입을 비우고 기다리면 (1초 뒤부터) 의심도가 내려간다. 먹는 중·입에 전이 있으면 안 내려감 */
 function stepSuspicion(sim: Sim, dt: number) {
-  if (!isEating(sim) && sim.kid.eat === 'idle') sim.suspicion = Math.max(0, sim.suspicion - SUSPICION.DECAY_PER_SEC * dt);
+  if (!isEating(sim) && sim.kid.eat === 'idle') sim.calmT += dt;
+  else sim.calmT = 0;
+  if (sim.calmT > SUSPICION.DECAY_DELAY) sim.suspicion = Math.max(0, sim.suspicion - SUSPICION.DECAY_PER_SEC * dt);
 }
 
 /** 집중 감시 판정: 판정 중 먹고 있거나 입에 전이 있으면 +30 (집중 감시 1회당 최대 한 번) */
@@ -604,6 +667,7 @@ export function stepSim(sim: Sim, rawDt: number, input: FrameInput, rng: Rng = M
     }
     case 'play': {
       sim.elapsed = Math.min(GAME.DURATION, sim.elapsed + dt);
+      if (sim.lastRefill) sim.lastRefill.t += dt;
       if (!sim.gaugeHidden && sim.elapsed >= SUSPICION.HIDE_AT) {
         sim.gaugeHidden = true;
         events.push('gaugeHidden');

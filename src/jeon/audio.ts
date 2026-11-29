@@ -14,6 +14,7 @@ export type JeonSound =
   | 'crunch' // 바삭한 전 (바삭)
   | 'swallow'
   | 'focus' // 뒤집개 멈춤
+  | 'refill' // 전 더 얹기 (뿅)
   | 'success' // 집중 감시 회피
   | 'whistle' // 휘파람 시치미
   | 'caught' // 적발: 깜짝
@@ -181,6 +182,10 @@ class JeonAudio {
         // 뒤집개를 '딱' 내려놓는 소리
         this.tone(1568, 0.04, 'square', 0.025);
         this.noise(0.05, 900, 0.08);
+        break;
+      case 'refill':
+        this.tone(1320, 0.06, 'triangle', 0.035, 0.05);
+        this.tone(1760, 0.08, 'triangle', 0.03, 0.11);
         break;
       case 'success':
         [784, 988, 1318].forEach((f, i) => this.tone(f, 0.12, 'square', V.success, i * 0.07));

@@ -75,6 +75,7 @@ function causeText(cause: Cause): string {
   if (!cause) return '엄마의 의심이 가득 찼어요.';
   if (cause.kind === 'focus') return '엄마가 훑어볼 때 오물오물 씹다가 딱 걸렸어요!';
   if (cause.kind === 'oppa') return '오빠의 고자질이 결정타였어요!';
+  if (cause.kind === 'overeat') return `${JEON_TYPES[cause.type].name}만 너무 많이 먹어서 바구니가 텅 비어 보였어요!`;
   const t = JEON_TYPES[cause.type];
   return t.noise === 'crunch' ? `${t.name}을 바삭바삭 먹는 소리에 들켰어요!` : `${t.name}을 하나 더 먹으려다 들켰어요!`;
 }
@@ -237,6 +238,10 @@ export default function JeonGame({ onReturnToVillage, onGameEnd, statsRepository
         case 'focus':
           jeonAudio.play('focus');
           vibrate(VIBRATION.FOCUS);
+          break;
+        case 'refill':
+          // 엄마가 감시하며 전을 더 얹어 줌 (갓 나온 전)
+          jeonAudio.play('refill');
           break;
         case 'focusClear':
           jeonAudio.play('success');
@@ -536,7 +541,10 @@ export default function JeonGame({ onReturnToVillage, onGameEnd, statsRepository
                   바삭한 전은 점수가 높지만 <b>소리가 커서</b> 의심도 많이 사요.
                 </p>
                 <p>
-                  엄마가 뒤집개를 멈추고 고개를 들면 <b>얼른 삼키고 가만히!</b>
+                  엄마가 뒤집개를 멈추고 고개를 들면 <b>얼른 삼키고 가만히!</b> 그때 엄마가 전을 더 얹어 줘요. <b>김 나는 갓 나온 전</b>은 점수가 1.5배지만 의심도 더 사요.
+                </p>
+                <p>
+                  한 가지 전만 먹다가 바구니에서 <b>눈에 띄게 줄면</b> 바로 들켜요. 여러 종류를 골고루!
                 </p>
                 <p>의심이 100이 되면 끝! {GAME.DURATION}초를 버티면 성공이에요. 30초가 지나면 의심 게이지가 사라져요.</p>
               </div>
@@ -641,7 +649,7 @@ function JeonResult({ outcome, onRetry, onVillage }: { outcome: JeonOutcome; onR
         </div>
       )}
       <div className={`px-card result-card${isNewBest ? ' is-best' : ''}`}>
-        <h2 className="card-title">{cleared ? '60초 버티기 성공!' : '“너 전 몰래 먹었지?!”'}</h2>
+        <h2 className="card-title">{cleared ? '60초 버티기 성공!' : lastCause?.kind === 'overeat' ? `“${JEON_TYPES[lastCause.type].overeatLine}”` : '“너 전 몰래 먹었지?!”'}</h2>
         {!cleared && <p className="jeon-cause">{causeText(lastCause)}</p>}
         {isNewBest && <p className="new-best">최고 점수 갱신!</p>}
         <div className="title-badge">

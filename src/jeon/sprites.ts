@@ -279,107 +279,164 @@ export function buildMomTorso(): PixelSprite {
   return s;
 }
 
-// ───────── 아이 (뒷모습, 24×28 + 볼이 튀어나올 여백) ─────────
-// 머리가 크고 몸이 작은 꼬마. 양쪽 똥머리에 빨간 댕기, 색동저고리.
-// 먹을 때는 고개를 살짝 숙이고 돌려 옆얼굴과 빵빵한 볼이 보인다.
+// ───────── 아이 (비스듬한 뒷모습, 소쿠리 앞에 무릎 꿇고 앉음) ─────────
+// 화면 맨 앞에서 소쿠리를 향해 앉아 있다. 머리 오른쪽으로 옆얼굴(눈·볼·입)이 살짝 보이는 3/4 뒷모습.
+// 먹을 때는 고개를 더 돌려 빵빵한 볼이 보인다. 머리가 크고 몸이 작은 2등신, 양쪽 똥머리에 빨간 댕기, 색동저고리.
+// 아래 좌표는 24×28 기준을 KID_SCALE배로 그린다.
+
+/** 아이 동작 (모션) */
+export type KidPose =
+  | 'idle' // 기본 대기
+  | 'walk' // 좌우 이동 (2프레임)
+  | 'duck' // 몸을 숙여 전 집기 (손은 소쿠리 테두리에)
+  | 'chewA' // 볼 빵빵 오물오물 1
+  | 'chewB' // 볼 빵빵 오물오물 2
+  | 'swallow' // 꿀꺽
+  | 'panic' // 당황 (감시에 걸림)
+  | 'busted' // 발각 (게임 오버)
+  | 'joy' // 성공 기쁨 (2프레임)
+  | SmugPose; // 시치미 떼기: 휘파람 · 천장 보기 · 머리 긁적 · 뒷짐 · 콧노래 흔들기
 
 export interface KidLook {
-  /** 고개 숙임 */
-  down: boolean;
-  /** back 뒷모습 · side 고개를 돌려 옆얼굴 */
-  face: 'back' | 'side';
-  /** 0 보통 · 1 빵빵 · 2 더 빵빵 (오물오물) */
-  cheek: 0 | 1 | 2;
-  /** 깜짝 놀라 두 팔 번쩍 */
-  startled: boolean;
-  /** 집중 감시를 피한 뒤 시치미 떼는 모션 */
-  smug: SmugPose | null;
-  /** 시치미 모션의 2프레임 애니메이션 */
+  pose: KidPose;
   frame: 0 | 1;
 }
-export const KID_W = 28;
-export const KID_H = 28;
+export const KID_SCALE = 1.25;
+export const KID_W = Math.round(27 * KID_SCALE);
+export const KID_H = Math.round(29 * KID_SCALE);
 
-export function buildKid(look: KidLook): PixelSprite {
+export function buildKid({ pose, frame }: KidLook): PixelSprite {
   const s = new PixelSprite(KID_W, KID_H);
-  s.ox = 2; // 아래 좌표는 가로 24칸 기준
-  const smug = look.smug;
-  // 천장 보기: 고개를 젖혀 머리가 한 칸 위로
-  const hy = look.down ? 11 : smug === 'lookUp' ? 8 : 9; // 머리 중심
-  const by = look.down ? 1 : 0;
-  const face = smug === 'whistle' || smug === 'lookUp' ? 'side' : look.face;
+  s.scale = KID_SCALE;
+  s.ox = 1;
+  const sway = pose === 'toeTap' ? (frame ? 1 : -1) : 0;
+  const cx = 12 + sway;
+  const hy = pose === 'duck' ? 10 : pose === 'lookUp' ? 8 : pose === 'joy' ? 8 + frame : 9; // 머리 중심
+  const bob = pose === 'walk' ? frame : pose === 'duck' ? 1 : 0;
+  // 얼굴을 얼마나 돌렸나: 먹을 때·표정이 중요할 때 더 많이 보인다
+  const turned = ['chewA', 'chewB', 'swallow', 'whistle', 'lookUp', 'panic', 'busted', 'joy', 'scratch', 'handsBack'].includes(pose);
+  const fx = cx + (turned ? 6 : 5); // 옆얼굴 중심
+
   // 무릎 꿇고 앉은 치마 + 발바닥 (발끝 톡톡: 오른발이 들썩)
-  s.ellipse(12, 25, 10, 3, C.skirt, 0);
-  s.ellipse(6, 27, 2, 1, C.sole, 1);
-  s.ellipse(18, smug === 'toeTap' && look.frame ? 25 : 27, 2, 1, C.sole, 1);
-  // 작은 몸통
-  s.ellipse(12, 21 + by, 7, 4, C.jacket, 2);
-  // 짧고 통통한 팔
-  if (look.startled) {
-    s.ellipse(3, 15, 2, 3, C.jacket, 3);
-    s.ellipse(21, 15, 2, 3, C.jacket, 3);
-    s.ellipse(3, 12, 1, 1, C.skin, 3);
-    s.ellipse(21, 12, 1, 1, C.skin, 3);
-  } else if (smug === 'handsBack') {
-    // 손을 등 뒤로 모으고 딴청
-    s.ellipse(8, 22, 2, 2, C.jacket, 3);
-    s.ellipse(16, 22, 2, 2, C.jacket, 3);
-    s.ellipse(11, 23, 1, 1, C.skin, 3.2);
-    s.ellipse(13, 23, 1, 1, C.skin, 3.2);
-  } else if (smug === 'scratch') {
-    // 왼팔은 그대로, 오른손으로 머리 긁적
-    s.ellipse(5, 22, 2, 3, C.jacket, 3);
-    s.ellipse(6, 25, 1, 1, C.skin, 3);
-    s.ellipse(20, hy + 1, 2, 3, C.jacket, 4.8);
-    s.ellipse(19, hy - 3 + look.frame, 1, 1, C.skin, 4.9);
-  } else {
-    s.ellipse(5, 22 + by, 2, 3, C.jacket, 3);
-    s.ellipse(19, 22 + by, 2, 3, C.jacket, 3);
-    s.ellipse(6, 25 + by, 1, 1, C.skin, 3);
-    s.ellipse(18, 25 + by, 1, 1, C.skin, 3);
+  s.ellipse(12, 26, 10, 3, C.skirt, 0);
+  s.ellipse(7, 28, 2, 1, C.sole, 1);
+  s.ellipse(17, pose === 'toeTap' && frame ? 26 : 28, 2, 1, C.sole, 1);
+  // 작은 몸통 (저고리 등)
+  s.ellipse(12, 21 + bob, 7, 5, C.jacket, 2);
+  // 팔
+  const arm = (x: number, y: number) => s.ellipse(x, y, 2, 3, C.jacket, 3);
+  const hand = (x: number, y: number) => s.ellipse(x, y, 1, 1, C.skin, 3.5);
+  switch (pose) {
+    case 'panic':
+      arm(3, 15); arm(21, 15); hand(3, 12); hand(21, 12);
+      break;
+    case 'joy':
+      arm(3, 13 - frame); arm(21, 13 - frame); hand(3, 10 - frame); hand(21, 10 - frame);
+      break;
+    case 'busted':
+      // 오른손으로 볼을 감싸며 깜짝, 왼팔은 움찔
+      arm(4, 18); hand(4, 15); arm(20, 16); hand(fx + 3, hy + 5);
+      break;
+    case 'scratch':
+      arm(5, 22); hand(6, 25);
+      arm(20, 14); hand(18, hy - 5 + frame);
+      break;
+    case 'handsBack':
+      // 뒷짐: 등 뒤에서 두 손을 모음 (뒷모습이라 잘 보인다)
+      s.ellipse(7, 21, 2, 2, C.jacket, 3);
+      s.ellipse(17, 21, 2, 2, C.jacket, 3);
+      s.ellipse(11, 24, 1, 1, C.skin, 3.5);
+      s.ellipse(13, 24, 1, 1, C.skin, 3.5);
+      break;
+    case 'duck':
+      // 두 손은 앞의 소쿠리 테두리를 짚음 (그림에서 따로) — 팔은 앞으로 올라가 머리 뒤에 가려짐
+      arm(5, 18); arm(19, 18);
+      break;
+    case 'walk':
+      arm(5, 22 + frame); arm(19, 23 - frame); hand(6, 25 + frame); hand(18, 26 - frame);
+      break;
+    default:
+      arm(5, 22 + bob); arm(19, 22 + bob); hand(6, 25 + bob); hand(18, 25 + bob);
   }
-  // 큰 머리 + 양쪽 똥머리
-  s.ellipse(3, hy - 6, 3, 3, C.kidHair, 3.8);
-  s.ellipse(21, hy - 6, 3, 3, C.kidHair, 3.8);
-  s.ellipse(12, hy, 10, 9, C.kidHair, 4);
-  if (face === 'side') {
-    // 고개를 오른쪽으로 돌려 옆얼굴이 보임
-    s.ellipse(17, hy + 2, 5, 5, C.skin, 4.5, false);
-    if (look.cheek) s.ellipse(21, hy + 4, look.cheek === 2 ? 3 : 2, look.cheek === 2 ? 3 : 2, C.skin, 4.6, false);
+  // 큰 머리: 똥머리 → 뒷머리 → 돌린 옆얼굴
+  s.ellipse(cx - 8, hy - 6, 3, 3, C.kidHair, 3.8);
+  s.ellipse(cx + 7, hy - 7, 3, 3, C.kidHair, 3.8);
+  s.ellipse(cx, hy, 10, 9, C.kidHair, 4);
+  s.ellipse(fx, hy + 2, turned ? 5 : 4, 5, C.skin, 4.5, false);
+  // 볼 빵빵: 옆얼굴 바깥으로 볼록
+  if (pose === 'chewA' || pose === 'chewB') {
+    const r = pose === 'chewB' ? 3 : 2;
+    s.ellipse(fx + 4, hy + 4, r, r, C.skin, 4.6, false);
   }
+  // 옆얼굴 위 앞머리 몇 가닥
+  s.rect(fx - 3, hy - 3, 5, 2, C.kidHair, 4.7, false);
+  // 땋아 내린 뒷머리 + 댕기
+  s.rect(cx - 2, hy + 7, 3, 5, C.kidHair, 5);
   s.softOutline();
 
-  // 빨간 댕기 (똥머리 아래)
-  s.dots([[4, hy - 3], [5, hy - 3], [19, hy - 3], [20, hy - 3], [5, hy - 2], [19, hy - 2]], C.red);
-  // 머리 윤기
-  s.dots([[8, hy - 6], [9, hy - 7], [10, hy - 7], [7, hy - 4], [2, hy - 8]], C.kidHair.light);
-  // 색동 소매
-  if (!look.startled && !smug) {
+  // ── 세부 (윤곽선 뒤) ──
+  const ink = C.eye;
+  const ex = fx + 2; // 눈
+  const ey = hy + 1;
+  s.dots([[cx - 7, hy - 3], [cx - 6, hy - 3], [cx + 6, hy - 4], [cx + 7, hy - 4]], C.red); // 똥머리 댕기
+  s.dots([[cx - 2, hy + 12], [cx - 1, hy + 12], [cx, hy + 12], [cx - 1, hy + 13]], C.red); // 땋은 머리 댕기
+  s.dots([[cx - 5, hy - 6], [cx - 4, hy - 7], [cx - 3, hy - 7], [cx - 6, hy - 4]], C.kidHair.light); // 머리 윤기
+  if (pose !== 'handsBack' && pose !== 'duck' && pose !== 'panic' && pose !== 'joy' && pose !== 'busted') {
     C.saekdong.forEach((col, i) => {
-      s.dot(5, 21 + by + i, col);
-      s.dot(19, 21 + by + i, col);
+      s.dot(5, 20 + bob + i, col);
+      s.dot(19, 20 + bob + i, col);
     });
   }
-  if (face === 'side') {
-    if (smug === 'whistle') {
-      // 눈 감고 입술 쭉 (휘파람)
-      s.dots([[16, hy + 1], [17, hy + 1]], C.eye);
-      s.dots([[19, hy + 3], [20, hy + 3]], C.blush);
-      s.dots([[22, hy + 4], [22, hy + 5]], C.mouth);
-    } else if (smug === 'lookUp') {
-      // 천장을 올려다보는 눈 + 시치미 입
-      s.dots([[18, hy - 1], [18, hy]], C.eye);
-      s.dots([[19, hy + 3], [20, hy + 3]], C.blush);
-      s.dot(20, hy + 5, C.mouth);
-      s.dot(21, hy + 5, C.mouth);
-    } else {
-      // 작은 눈, 볼터치, 오물오물 입
-      s.dot(17, hy + 1, C.eye);
-      s.dot(17, hy, C.eye);
-      const cx = look.cheek ? (look.cheek === 2 ? 22 : 21) : 19;
-      s.dots([[cx, hy + 4], [cx - 1, hy + 4]], C.blush);
-      s.dot(look.cheek ? 23 : 21, hy + 5, C.mouth);
-    }
+  // 볼터치
+  const chew = pose === 'chewA' || pose === 'chewB';
+  s.dots([[ex + 1 + (chew ? 2 : 0), ey + 2], [ex + 2 + (chew ? 2 : 0), ey + 2]], C.blush);
+  const M = C.mouth;
+  switch (pose) {
+    case 'chewA':
+    case 'chewB':
+      // 눈 감고 오물오물
+      s.dots([[ex - 1, ey + 1], [ex, ey], [ex + 1, ey + 1]], ink);
+      s.dots(pose === 'chewA' ? [[ex + 3, ey + 4], [ex + 4, ey + 4]] : [[ex + 3, ey + 5], [ex + 4, ey + 4]], M);
+      break;
+    case 'swallow':
+      s.dots([[ex - 1, ey + 1], [ex, ey + 1]], ink);
+      s.dot(ex + 3, ey + 4, M);
+      break;
+    case 'duck':
+      // 고개 숙여 소쿠리를 내려다봄
+      s.dot(ex, ey + 1, ink);
+      break;
+    case 'whistle':
+      s.dots([[ex - 1, ey + 1], [ex, ey + 1]], ink);
+      s.dots([[ex + 3, ey + 3], [ex + 3, ey + 4], [ex + 4, ey + 3], [ex + 4, ey + 4]], M);
+      break;
+    case 'lookUp':
+      s.dots([[ex, ey - 2], [ex, ey - 1]], ink);
+      s.dots([[ex + 2, ey + 3], [ex + 3, ey + 3]], M);
+      break;
+    case 'scratch':
+    case 'handsBack':
+      s.dots([[ex - 1, ey + 1], [ex, ey], [ex + 1, ey + 1]], ink);
+      s.dots([[ex + 2, ey + 3], [ex + 3, ey + 4]], M);
+      break;
+    case 'toeTap':
+      s.dots([[ex + (frame ? 1 : 0), ey], [ex + (frame ? 1 : 0), ey + 1]], ink);
+      s.dot(ex + 3, ey + 3, M);
+      break;
+    case 'panic':
+    case 'busted':
+      s.dots([[ex - 1, ey - 1], [ex, ey - 1], [ex - 1, ey], [ex, ey], [ex - 1, ey + 1], [ex, ey + 1]], ink);
+      s.dot(ex - 1, ey - 1, '#ffffff');
+      s.dots(pose === 'busted' ? [[ex + 2, ey + 3], [ex + 3, ey + 3], [ex + 2, ey + 4], [ex + 3, ey + 4]] : [[ex + 2, ey + 3], [ex + 3, ey + 4]], '#8a3a34');
+      break;
+    case 'joy':
+      s.dots([[ex - 1, ey + 1], [ex, ey], [ex + 1, ey + 1]], ink);
+      s.dots([[ex + 1, ey + 3], [ex + 2, ey + 4], [ex + 3, ey + 4], [ex + 4, ey + 3]], '#8a3a34');
+      break;
+    default:
+      // 평소: 소쿠리를 바라보는 작은 점 눈
+      s.dots([[ex, ey], [ex, ey + 1]], ink);
+      s.dot(ex + 2, ey + 3, M);
   }
   return s;
 }
