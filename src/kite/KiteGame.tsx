@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { kiteAudio } from './audio';
-import { COUNTDOWN_DURATION, MULTI, STEP1, VIBRATION, type WindKind } from './constants';
+import { ALTITUDE, COUNTDOWN_DURATION, MULTI, RECORD, STEP1, VIBRATION, type WindKind } from './constants';
 import { setVibrationEnabled, vibrate } from './haptics';
 import { createSim, heightMeters, isActivePhase, resetToIdle, startGame, stepSim } from './logic';
 import { pouchesForCombo } from './systems/combo';
@@ -84,6 +84,8 @@ const EMPTY_HUD: Hud = {
   othersFlying: 0,
 };
 const HUD_INTERVAL_MS = 50;
+/** PERFECT 때 올라가는 높이 (m, 문구용) */
+const boostMeters = Math.round(ALTITUDE.PERFECT_BOOST * RECORD.METERS_PER_ALTITUDE);
 const POPUP_MS = 1100;
 
 function toTags(ghosts: readonly Ghost[], myAlt: number): GhostTag[] {
@@ -296,14 +298,14 @@ export default function KiteGame({ onReturnToVillage, onGameEnd, onStatsChange, 
           kiteAudio.play('good');
           break;
         case 'perfect':
-          showPopup('PERFECT!', 'perfect');
+          showPopup(`PERFECT! ↑${boostMeters}m`, 'perfect');
           renderer?.burst(sim.kite.x, sim.kite.y, 'perfect');
           kiteAudio.play('perfect');
           vibrate(VIBRATION.PERFECT);
           break;
         case 'combo': {
           const gained = pouchesForCombo(sim.combo.combo);
-          showPopup(`PERFECT COMBO ×${sim.combo.combo} · 복주머니 +${gained}`, 'combo');
+          showPopup(`PERFECT COMBO ×${sim.combo.combo} ↑${boostMeters}m · 복주머니 +${gained}`, 'combo');
           renderer?.burst(sim.kite.x, sim.kite.y, 'combo');
           renderer?.pouchPop(sim.kite.x, sim.kite.y, gained);
           kiteAudio.play('combo');

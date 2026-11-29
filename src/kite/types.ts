@@ -127,6 +127,8 @@ export interface Sim {
   climbRate: number;
   /** 이번 판에 도달한 최고 고도 (기록의 기준) */
   maxAltitude: number;
+  /** PERFECT로 아직 올려 주지 않은 남은 고도 (몇 프레임에 걸쳐 쑥 오른다) */
+  boost: number;
 
   kite: KiteVisual;
   /** 확정된 기록: 이번 판 최고 높이 (m, 정수) */

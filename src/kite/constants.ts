@@ -222,6 +222,10 @@ export const ALTITUDE = {
   FALL_PER_SEC: 0.07,
   /** 추락 연출 중 초당 하강량 */
   CRASH_FALL_PER_SEC: 1.2,
+  /** PERFECT·PERFECT COMBO가 뜰 때마다 연을 위로 쑥 올려 주는 높이 (0.05 = 5m) */
+  PERFECT_BOOST: 0.05,
+  /** 그 높이를 몇 초에 걸쳐 올려 줄지 (짧을수록 '쑥') */
+  PERFECT_BOOST_TIME: 0.35,
   MAX: 6,
 } as const;
 

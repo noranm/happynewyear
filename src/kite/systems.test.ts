@@ -253,6 +253,35 @@ describe('강풍 때 연 움직임', () => {
   });
 });
 
+describe('PERFECT 부스트', () => {
+  it('PERFECT가 뜨면 연이 약 5m 위로 쑥 오르고, 최고 높이에도 반영된다', () => {
+    const rng = seeded(6);
+    const sim = toFlight(rng);
+    // 구간 한가운데 고정 → 오르는 속도는 일정, 5초째 PERFECT
+    const hold = () => {
+      Object.assign(sim.zone, { center: 0.5, goal: 0.5, vel: 0, retargetIn: 99 });
+      sim.bar.pos = 0.5 - sim.bar.size / 2;
+      sim.bar.vel = 0;
+      sim.windEvent.nextIn = 99;
+    };
+    const altAt: number[] = [];
+    let perfectAt = -1;
+    for (let i = 0; i < 7 * 60; i++) {
+      hold();
+      const evs = stepSim(sim, DT, { pressed: false, taps: 0 }, rng);
+      if (evs.includes('perfect')) perfectAt = i;
+      altAt.push(sim.altitude);
+    }
+    expect(perfectAt).toBeGreaterThan(0);
+    // PERFECT 전 0.5초와 후 0.5초의 상승량 차이 ≈ 부스트
+    const before = altAt[perfectAt] - altAt[perfectAt - 30];
+    const after = altAt[perfectAt + 30] - altAt[perfectAt];
+    expect((after - before) * 100).toBeGreaterThan(4.5);
+    expect((after - before) * 100).toBeLessThan(5.5);
+    expect(sim.boost).toBeCloseTo(0);
+  });
+});
+
 describe('통합', () => {
   it('바람·콤보가 있어도 잘 따라가면 오래 버틸 수 있고, 재시작하면 모두 초기화된다', () => {
     const rng = seeded(5);

@@ -56,6 +56,7 @@ export function createSim(): Sim {
     altitude: 0,
     climbRate: 0,
     maxAltitude: 0,
+    boost: 0,
     kite: { x: KITE_GROUND.x, y: KITE_GROUND.y, rot: -0.15, vy: 0, spin: 0 },
     record: 0,
   };
@@ -224,6 +225,7 @@ function beginStep2(sim: Sim) {
   sim.altitude = 0;
   sim.climbRate = 0;
   sim.maxAltitude = 0;
+  sim.boost = 0;
 }
 
 /** 한 프레임 진행. 일어난 이벤트를 돌려준다. */
@@ -344,11 +346,15 @@ function stepFlight(sim: Sim, dt: number, input: FrameInput, rng: Rng, events: S
 
   const combo = updateCombo(sim.combo, sim.overlap, dt);
   events.push(...combo.events);
+  // PERFECT·PERFECT COMBO: 연을 위로 쑥 (아래에서 몇 프레임에 걸쳐 올려 준다)
+  if (combo.events.includes('perfect') || combo.events.includes('combo')) sim.boost += ALTITUDE.PERFECT_BOOST;
 
   // 고도: 잘하면 오르고, 못하면 떨어진다
   const targetRate = sim.flightTime < STEP2.GRACE_TIME ? Math.max(0, climbRateFor(sim.overlap)) : climbRateFor(sim.overlap);
   sim.climbRate += (targetRate - sim.climbRate) * (1 - Math.exp(-3 * dt));
-  sim.altitude = clamp(sim.altitude + sim.climbRate * dt, 0, ALTITUDE.MAX);
+  const boostStep = Math.min(sim.boost, (ALTITUDE.PERFECT_BOOST / ALTITUDE.PERFECT_BOOST_TIME) * dt);
+  sim.boost -= boostStep;
+  sim.altitude = clamp(sim.altitude + sim.climbRate * dt + boostStep, 0, ALTITUDE.MAX);
   sim.maxAltitude = Math.max(sim.maxAltitude, sim.altitude);
 
   sim.windStrength = clamp(0.15 + Math.abs(sim.zone.vel) * 0.6 + eff.visualStrength, 0, 1);
@@ -385,7 +391,8 @@ function placeFlyingKite(sim: Sim, eff: WindEffect) {
   const amp = (0.008 + instability * 0.09) * calm;
   const shake = eff.barJitter * 0.005;
   const error = sim.bar.pos + sim.bar.size / 2 - zoneCenterNow(sim.zone);
-  const sag = Math.max(0, -sim.climbRate) * 1.6 + (1 - sim.balance) * 0.08;
+  // 떨어지는 중엔 처지고, PERFECT로 오르는 중엔 화면에서도 위로 튀어 오른다
+  const sag = Math.max(0, -sim.climbRate) * 1.6 + (1 - sim.balance) * 0.08 - Math.min(0.08, sim.boost * 1.6);
   // 강풍: 연이 하늘에서 크게 휩쓸리고 출렁이며 기운다 (막대 흔들림과 같은 박자로 위아래 출렁)
   const storm = sim.windEvent.kind === 'strong' ? eff.barJitter / WIND.KINDS.strong.barJitter : 0;
   const swayX = storm * STORM_KITE.SWAY_X * (Math.sin(c * 2.3) * 0.7 + Math.sin(c * 5.9 + 0.8) * 0.3);
