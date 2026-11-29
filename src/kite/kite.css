@@ -653,3 +653,55 @@
   .kite-controls { padding-top: 8px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   .tap-wrap { --tap-size: 96px; }
 }
+
+/* ───── STEP 1 타이밍 막대 ───── */
+.timing-bar {
+  position: relative;
+  height: 22px;
+  background: #34405a;
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.25);
+}
+.timing-bar__zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(90deg, var(--red) 0 4px, #d9675e 4px 6px);
+  box-shadow: inset 0 0 0 2px #f2a39a;
+}
+.timing-bar__cursor {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 6px;
+  margin-left: -3px;
+  background: var(--yellow);
+  border: 2px solid var(--ink);
+  pointer-events: none;
+}
+.timing-bar.is-hit { animation: timing-hit 0.35s steps(3); }
+.timing-bar.is-hit .timing-bar__zone { background: var(--green); box-shadow: inset 0 0 0 2px #d7f0d4; }
+.timing-bar.is-miss { animation: timing-miss 0.3s steps(6); }
+@keyframes timing-hit {
+  0% { box-shadow: 0 0 0 3px var(--yellow); }
+  100% { box-shadow: none; }
+}
+@keyframes timing-miss {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+.timing-pips {
+  display: inline-flex;
+  gap: 4px;
+}
+.timing-pips i {
+  width: 10px;
+  height: 10px;
+  background: var(--paper-shade);
+  border: 2px solid var(--ink);
+}
+.timing-pips i.is-on { background: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .timing-bar.is-hit, .timing-bar.is-miss { animation: none; }
+}

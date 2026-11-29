@@ -11,6 +11,7 @@ import {
   ENDLESS_RAMP,
   MAX_FRAME_DT,
   PARTIAL_DRAIN_BONUS_RATIO,
+  RECORD,
   STEP1,
   STORM_KITE,
   WIND,
@@ -18,6 +19,7 @@ import {
   type DifficultyPoint,
 } from './constants';
 import { createCombo, updateCombo } from './systems/combo';
+import { createTiming, updateTiming } from './systems/timing';
 import { createWindState, NO_WIND_EFFECT, updateWind, windEffect, type WindEffect } from './systems/wind';
 import type { Bar, FrameInput, Phase, Sim, SimEvent, Zone } from './types';
 
@@ -40,6 +42,7 @@ export function createSim(): Sim {
     phaseTime: 0,
     clock: 0,
     taps: 0,
+    timing: createTiming(),
     gauge: 0,
     lift: 0,
     flightTime: 0,
@@ -52,6 +55,7 @@ export function createSim(): Sim {
     combo: createCombo(),
     altitude: 0,
     climbRate: 0,
+    maxAltitude: 0,
     kite: { x: KITE_GROUND.x, y: KITE_GROUND.y, rot: -0.15, vy: 0, spin: 0 },
     record: 0,
   };
@@ -197,6 +201,11 @@ function pickGoal(center: number, half: number, rng: Rng): number {
   return center > 0.5 ? lo : hi;
 }
 
+/** 고도 → 기록 높이 (m, 정수) */
+export function heightMeters(altitude: number): number {
+  return Math.floor(altitude * RECORD.METERS_PER_ALTITUDE);
+}
+
 /** 고도 변화량: 구간에 맞추면 오르고, 놓치면 오를 때보다 빠르게 떨어진다 */
 export function climbRateFor(overlap: number): number {
   if (overlap >= COMBO.MIN_OVERLAP) return ALTITUDE.CLIMB_PER_SEC * overlap;
@@ -214,6 +223,7 @@ function beginStep2(sim: Sim) {
   sim.combo = createCombo();
   sim.altitude = 0;
   sim.climbRate = 0;
+  sim.maxAltitude = 0;
 }
 
 /** 한 프레임 진행. 일어난 이벤트를 돌려준다. */
@@ -238,11 +248,13 @@ export function stepSim(sim: Sim, rawDt: number, input: FrameInput, rng: Rng = M
       break;
 
     case 'step1': {
+      // 타이밍 막대: 과녁 칸에 맞춰 누를 때마다 연이 한 칸씩 오른다
       sim.taps += input.taps;
-      sim.gauge = clamp(sim.taps / STEP1.TARGET_TAPS, 0, 1);
+      events.push(...updateTiming(sim.timing, dt, input.taps, rng));
+      sim.gauge = clamp(sim.timing.hits / STEP1.TARGET_HITS, 0, 1);
       sim.lift += (sim.gauge - sim.lift) * (1 - Math.exp(-STEP1.LIFT_SMOOTHING * dt));
       placeStep1Kite(sim);
-      if (sim.taps >= STEP1.TARGET_TAPS) {
+      if (sim.timing.hits >= STEP1.TARGET_HITS) {
         setPhase(sim, 'launch');
         events.push('step1Success');
       } else if (sim.phaseTime >= STEP1.DURATION) {
@@ -337,12 +349,13 @@ function stepFlight(sim: Sim, dt: number, input: FrameInput, rng: Rng, events: S
   const targetRate = sim.flightTime < STEP2.GRACE_TIME ? Math.max(0, climbRateFor(sim.overlap)) : climbRateFor(sim.overlap);
   sim.climbRate += (targetRate - sim.climbRate) * (1 - Math.exp(-3 * dt));
   sim.altitude = clamp(sim.altitude + sim.climbRate * dt, 0, ALTITUDE.MAX);
+  sim.maxAltitude = Math.max(sim.maxAltitude, sim.altitude);
 
   sim.windStrength = clamp(0.15 + Math.abs(sim.zone.vel) * 0.6 + eff.visualStrength, 0, 1);
   placeFlyingKite(sim, eff);
 
   if (sim.balance <= 0) {
-    sim.record = Math.floor(sim.flightTime * 10) / 10;
+    sim.record = heightMeters(sim.maxAltitude);
     setPhase(sim, 'crash');
     k.vy = -0.05;
     k.spin = 9;

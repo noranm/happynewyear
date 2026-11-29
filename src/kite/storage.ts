@@ -1,8 +1,8 @@
 // 저장소. 지금은 localStorage지만, 나중에 서버 저장으로 바꿀 땐
 // KiteStatsRepository를 구현한 새 클래스를 KiteGame의 statsRepository prop으로 넘기면 된다.
 
-import { LEGACY_BEST_RECORD_KEY, SETTINGS_KEY, STATS_KEY } from './constants';
-import { createStats, sanitizeStats, type KiteStats } from './stats';
+import { OLD_STATS_KEY_V1, SETTINGS_KEY, STATS_KEY } from './constants';
+import { createStats, migrateFromV1, sanitizeStats, type KiteStats } from './stats';
 
 export interface KiteStatsRepository {
   load(): KiteStats;
@@ -33,11 +33,9 @@ export class LocalStorageStatsRepository implements KiteStatsRepository {
       const raw = this.storage?.getItem(STATS_KEY);
       if (raw) return (this.memory = sanitizeStats(JSON.parse(raw)));
       if (this.memory) return this.memory;
-      // 예전 버전의 최고 기록을 옮겨 온다
-      const stats = createStats();
-      const legacy = Number(this.storage?.getItem(LEGACY_BEST_RECORD_KEY));
-      if (Number.isFinite(legacy) && legacy > 0) stats.bestRecord = legacy;
-      return (this.memory = stats);
+      // 예전(비행 시간 기준) 통계가 있으면 복주머니·플레이 횟수 등만 이어 간다
+      const old = this.storage?.getItem(OLD_STATS_KEY_V1);
+      return (this.memory = old ? migrateFromV1(JSON.parse(old)) : createStats());
     } catch {
       return (this.memory ??= createStats());
     }
@@ -93,3 +91,4 @@ export function saveSettings(settings: KiteSettings, storage: StorageLike | null
 }
 
 export const formatSeconds = (s: number) => `${(Math.floor(s * 10) / 10).toFixed(1)}초`;
+export const formatMeters = (m: number) => `${Math.max(0, Math.floor(m))}m`;

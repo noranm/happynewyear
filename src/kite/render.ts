@@ -711,31 +711,69 @@ export class Renderer {
     ctx.fillStyle = P.gaugeTrackLine;
     for (let ly = y + 4; ly < y + h; ly += 6) ctx.fillRect(x + 1, ly, w - 2, 1);
 
+    // 바람 종류에 따라 막대·구간 색과 떨림이 바뀐다
+    //   돌풍: 초록 구간이 빨갛게 + 떨림 / 강풍: 내 막대가 빨갛게 + 떨림
+    //   순풍: 내 막대가 연두색 / 역풍: 내 막대가 검게 + 가운데 무게추
+    const ev = sim.windEvent;
+    const wind = ev.stage === 'active' ? ev.kind : 'normal';
+    // 떨림: 아주 빠르게 1px씩 좌우·상하로 흔들린다
+    const tremble = (seed: number) => {
+      const f = Math.floor(sim.clock * 28 + seed);
+      return { dx: f % 2 === 0 ? 1 : -1, dy: f % 3 === 0 ? 1 : 0 };
+    };
+
     // 목표 구간
     const z = sim.zone;
     const zc = zoneCenterNow(z); // 돌풍 흔들림 포함
-    const zTop = toY(zc + z.size / 2);
-    const zBot = toY(zc - z.size / 2);
+    const gust = wind === 'gust';
+    const zt = gust ? tremble(0) : { dx: 0, dy: 0 };
+    const zTop = toY(zc + z.size / 2) + zt.dy;
+    const zBot = toY(zc - z.size / 2) + zt.dy;
     const hot = sim.overlap > 0;
-    ctx.fillStyle = hot ? P.zoneHot : P.zone;
-    ctx.fillRect(x + 1, zTop, w - 2, zBot - zTop);
+    ctx.fillStyle = gust ? (hot ? P.zoneGustHot : P.zoneGust) : hot ? P.zoneHot : P.zone;
+    ctx.fillRect(x + 1 + zt.dx, zTop, w - 2, zBot - zTop);
     ctx.fillStyle = 'rgba(52,64,90,0.35)';
-    for (let ly = zTop + 2; ly < zBot - 1; ly += 3) ctx.fillRect(x + 3, ly, w - 6, 1);
+    for (let ly = zTop + 2; ly < zBot - 1; ly += 3) ctx.fillRect(x + 3 + zt.dx, ly, w - 6, 1);
 
-    // 플레이어 바 (PERFECT 이상이면 금빛)
+    // 플레이어 바 (바람 색이 우선, 바람이 없을 때 PERFECT 이상이면 금빛)
     const b = sim.bar;
-    const bTop = toY(b.pos + b.size);
-    const bBot = toY(b.pos);
+    const bt = wind === 'strong' ? tremble(1) : { dx: 0, dy: 0 };
+    const bTop = toY(b.pos + b.size) + bt.dy;
+    const bBot = toY(b.pos) + bt.dy;
+    const bx0 = x + bt.dx;
     const golden = sim.combo.tier === 'perfect' || sim.combo.tier === 'combo';
-    ctx.fillStyle = P.barEdge;
-    ctx.fillRect(x + 2, bTop, w - 4, bBot - bTop);
-    ctx.fillStyle = golden && Math.floor(sim.clock * 6) % 2 === 0 ? P.barHot : P.bar;
-    ctx.fillRect(x + 3, bTop + 1, w - 6, bBot - bTop - 2);
+    const look =
+      wind === 'strong'
+        ? { edge: P.barStrongEdge, fill: P.barStrong }
+        : wind === 'tailwind'
+          ? { edge: P.barTailEdge, fill: P.barTail }
+          : wind === 'headwind'
+            ? { edge: P.barHeadEdge, fill: P.barHead }
+            : { edge: P.barEdge, fill: golden && Math.floor(sim.clock * 6) % 2 === 0 ? P.barHot : P.bar };
+    ctx.fillStyle = look.edge;
+    ctx.fillRect(bx0 + 2, bTop, w - 4, bBot - bTop);
+    ctx.fillStyle = look.fill;
+    ctx.fillRect(bx0 + 3, bTop + 1, w - 6, bBot - bTop - 2);
     const mid = Math.round((bTop + bBot) / 2);
-    ctx.fillStyle = P.red;
-    ctx.fillRect(x + w / 2 - 2, mid - 2, 4, 4);
-    ctx.fillStyle = P.bar;
-    ctx.fillRect(x + w / 2 - 1, mid - 1, 2, 2);
+    const cx0 = bx0 + Math.round(w / 2);
+    if (wind === 'headwind') {
+      // 무게추: 위에 고리, 아래로 넓어지는 몸통
+      ctx.fillStyle = P.weightRing;
+      ctx.fillRect(cx0 - 1, mid - 4, 2, 1);
+      ctx.fillRect(cx0 - 2, mid - 3, 1, 1);
+      ctx.fillRect(cx0 + 1, mid - 3, 1, 1);
+      ctx.fillStyle = P.weight;
+      ctx.fillRect(cx0 - 1, mid - 2, 2, 1);
+      ctx.fillRect(cx0 - 2, mid - 1, 4, 1);
+      ctx.fillRect(cx0 - 3, mid, 6, 2);
+      ctx.fillStyle = P.weightRing;
+      ctx.fillRect(cx0 - 3, mid + 2, 6, 1);
+    } else {
+      ctx.fillStyle = wind === 'strong' ? P.barStrongEdge : P.red;
+      ctx.fillRect(cx0 - 2, mid - 2, 4, 4);
+      ctx.fillStyle = look.fill;
+      ctx.fillRect(cx0 - 1, mid - 1, 2, 2);
+    }
 
     // 균형 게이지 (왼쪽 얇은 막대)
     const bx = x - 8;
@@ -748,29 +786,6 @@ export class Renderer {
     ctx.fillStyle = bal > 0.5 ? P.good : bal > 0.25 ? P.warn : blink ? P.snow : P.bad;
     const bh = Math.round(bal * h);
     ctx.fillRect(bx, y + h - bh, 3, bh);
-
-    // 바람이 막대에 주는 힘 표시 (깜빡이는 화살표): 강풍 ▲▼ 흔들림 / 역풍 ▼ 눌림
-    const ev = sim.windEvent;
-    if (ev.stage === 'active' && Math.floor(sim.clock * 5) % 2 === 0) {
-      const cx = x + Math.round(w / 2);
-      const arrow = (dir: number, ay: number) => {
-        ctx.fillRect(cx - 2, ay, 5, 1);
-        ctx.fillRect(cx - 1, ay - dir, 3, 1);
-        ctx.fillRect(cx, ay - dir * 2, 1, 1);
-      };
-      ctx.fillStyle = P.snow;
-      if (ev.kind === 'strong') {
-        arrow(1, bTop - 4);
-        arrow(-1, bBot + 3);
-      } else if (ev.kind === 'headwind') {
-        arrow(-1, bBot + 3);
-      } else if (ev.kind === 'gust') {
-        // 돌풍은 초록 구간이 흔들린다: 구간 위아래에 ▲▼
-        ctx.fillStyle = P.zoneHot;
-        arrow(1, zTop - 4);
-        arrow(-1, zBot + 3);
-      }
-    }
   }
 
   /** 다른 사람 연: 자리별 색, 조금 작게·옅게. 고도 차가 크면 화면 끝에 화살표로 표시. */

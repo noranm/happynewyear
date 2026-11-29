@@ -4,6 +4,7 @@
 
 export type SoundName =
   | 'tap'
+  | 'miss'
   | 'launch'
   | 'good'
   | 'perfect'
@@ -188,6 +189,9 @@ class KiteAudio {
     switch (name) {
       case 'tap':
         this.tone(620 + Math.random() * 60, 0.06, 'square', 0.035, 0, 480);
+        break;
+      case 'miss':
+        this.tone(220, 0.16, 'square', 0.04, 0, 150);
         break;
       case 'launch':
         this.tone(300, 0.7, 'triangle', 0.08, 0, 1000);

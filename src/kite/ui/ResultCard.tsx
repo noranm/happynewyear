@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { GameOutcome } from '../stats';
-import { formatSeconds } from '../storage';
+import { formatMeters, formatSeconds } from '../storage';
 
 interface Props {
   outcome: GameOutcome;
@@ -37,7 +37,7 @@ function Confetti() {
 }
 
 export default function ResultCard({ outcome, best, onRetry, onVillage }: Props) {
-  const { record, isNewBest, title, isNewTitle, next, maxCombo, pouchesEarned, comboPouches } = outcome;
+  const { height, flightTime, isNewBest, title, isNewTitle, next, maxCombo, pouchesEarned, comboPouches } = outcome;
   return (
     <div className="overlay">
       {isNewBest && <Confetti />}
@@ -52,12 +52,16 @@ export default function ResultCard({ outcome, best, onRetry, onVillage }: Props)
 
         <dl className="result-list">
           <div>
-            <dt>이번 기록</dt>
-            <dd className="result-big">{formatSeconds(record)}</dd>
+            <dt>최고 높이</dt>
+            <dd className="result-big">{formatMeters(height)}</dd>
           </div>
           <div>
-            <dt>최고 기록</dt>
-            <dd>{formatSeconds(best)}</dd>
+            <dt>내 최고 기록</dt>
+            <dd>{formatMeters(best)}</dd>
+          </div>
+          <div>
+            <dt>비행 시간</dt>
+            <dd>{formatSeconds(flightTime)}</dd>
           </div>
           <div>
             <dt>최대 콤보</dt>
@@ -75,7 +79,7 @@ export default function ResultCard({ outcome, best, onRetry, onVillage }: Props)
         <p className="next-title">
           {next ? (
             <>
-              <b>{next.title.name}</b>까지 {next.remaining.toFixed(1)}초 더!
+              <b>{next.title.name}</b>까지 {next.remaining}m 더!
             </>
           ) : (
             '가장 높은 칭호를 얻었어요!'

@@ -11,7 +11,8 @@ export interface GhostTag {
   peer: string;
   slot: number;
   name: string;
-  seconds: number;
+  /** 지금 높이 (m) */
+  meters: number;
   x: number;
   y: number;
   edge: 'top' | 'bottom' | null;
@@ -47,7 +48,7 @@ export default function FlightHud({ windStage, windKind, windTimer, streak, comb
           <span className="ghost-tag__name">{g.name}</span>
           <span className="ghost-tag__time">
             {g.edge === 'top' ? '▲ ' : g.edge === 'bottom' ? '▼ ' : ''}
-            {g.seconds.toFixed(0)}초
+            {g.meters}m
           </span>
         </div>
       ))}

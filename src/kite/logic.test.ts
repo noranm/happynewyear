@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COUNTDOWN_DURATION, STEP1, STEP2 } from './constants';
-import { balanceRate, computeOverlap, createSim, difficultyAt, startGame, stepSim, updateBar } from './logic';
+import { balanceRate, computeOverlap, createSim, difficultyAt, heightMeters, startGame, stepSim, updateBar } from './logic';
 import type { FrameInput, Sim, SimEvent } from './types';
 
 const DT = 1 / 60;
@@ -29,9 +29,16 @@ function toStep1(): Sim {
   return sim;
 }
 
+/** 과녁 칸 안에 있을 때만 누르는 자동 조작 (STEP 1) */
+const timingBot = (s: Sim): FrameInput => {
+  const t = s.timing;
+  const tap = t.cooldown <= 0 && Math.abs(t.cursor - t.zoneCenter) <= t.zoneWidth / 2 - 0.02 ? 1 : 0;
+  return { pressed: tap > 0, taps: tap };
+};
+
 function toStep2(): Sim {
   const sim = toStep1();
-  stepSim(sim, DT, { pressed: true, taps: STEP1.TARGET_TAPS });
+  for (let t = 0; t < STEP1.DURATION && sim.phase === 'step1'; t += DT) stepSim(sim, DT, timingBot(sim));
   run(sim, STEP1.LAUNCH_ANIM + DT);
   expect(sim.phase).toBe('step2');
   return sim;
@@ -44,49 +51,76 @@ const follower = (s: Sim): FrameInput => {
   return { pressed: barCenter < lookahead, taps: 0 };
 };
 
-describe('STEP 1 연 띄우기', () => {
+describe('STEP 1 타이밍 막대', () => {
   it('카운트다운 중의 터치는 세지 않는다', () => {
     const sim = createSim();
     startGame(sim);
     stepSim(sim, DT, { pressed: true, taps: 5 });
     expect(sim.taps).toBe(0);
+    expect(sim.timing.hits).toBe(0);
   });
 
-  it(`10초 안에 ${STEP1.TARGET_TAPS}번 터치하면 성공 후 STEP 2로 넘어간다`, () => {
+  it(`표시가 칸에 들어왔을 때 ${STEP1.TARGET_HITS}번 맞히면 연이 뜨고 STEP 2로 넘어간다`, () => {
     const sim = toStep1();
-    // 12프레임마다 1회 = 초당 5회 → 7초 만에 35회
-    let frame = 0;
-    const events = run(sim, 9, () => {
-      const tap = frame++ % 12 === 0 ? 1 : 0;
-      return { pressed: tap > 0, taps: tap };
-    });
-    events.push(...run(sim, STEP1.LAUNCH_ANIM + DT));
+    const events = run(sim, STEP1.DURATION, timingBot);
+    expect(events.filter((e) => e === 'step1Hit')).toHaveLength(STEP1.TARGET_HITS);
+    expect(events).not.toContain('step1Miss');
     expect(events).toContain('step1Success');
+    events.push(...run(sim, STEP1.LAUNCH_ANIM + DT));
     expect(events).toContain('step2Start');
     expect(sim.phase).toBe('step2');
   });
 
-  it('STEP 1 시간은 기록에 포함되지 않는다 (STEP 2 시작 순간 0초)', () => {
-    const sim = toStep2();
-    expect(sim.flightTime).toBeLessThan(DT * 2);
+  it('칸 밖에서 누르면 빗나가고 성공 횟수가 하나 줄어든다', () => {
+    const sim = toStep1();
+    sim.timing.hits = 2;
+    sim.timing.cursor = sim.timing.zoneCenter > 0.5 ? 0.05 : 0.95;
+    const events = stepSim(sim, DT, { pressed: true, taps: 1 });
+    expect(events).toContain('step1Miss');
+    expect(sim.timing.hits).toBe(1);
   });
 
-  it('터치가 부족하면 10초 뒤 실패한다', () => {
+  it('맞힐 때마다 표시가 빨라지고 칸이 좁아지며 자리를 옮긴다', () => {
     const sim = toStep1();
-    stepSim(sim, DT, { pressed: true, taps: STEP1.TARGET_TAPS - 1 });
+    const before = { ...sim.timing };
+    sim.timing.cursor = sim.timing.zoneCenter;
+    stepSim(sim, DT, { pressed: true, taps: 1 });
+    expect(sim.timing.hits).toBe(1);
+    expect(sim.timing.speed).toBeGreaterThan(before.speed);
+    expect(sim.timing.zoneWidth).toBeLessThan(before.zoneWidth);
+    expect(Math.abs(sim.timing.zoneCenter - sim.timing.cursor)).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it('마구 누르기만 해서는 연이 뜨지 않는다', () => {
+    const sim = toStep1();
+    const events = run(sim, STEP1.DURATION + 0.1, () => ({ pressed: true, taps: 1 }));
+    expect(events).not.toContain('step1Success');
+    expect(events).toContain('step1Fail');
+  });
+
+  it('제한 시간 안에 다 못 맞히면 실패한다', () => {
+    const sim = toStep1();
+    sim.timing.hits = STEP1.TARGET_HITS - 1;
     const events = run(sim, STEP1.DURATION + STEP1.DROP_ANIM + 0.1);
     expect(events).toContain('step1Fail');
     expect(events).toContain('fail');
     expect(sim.phase).toBe('fail');
   });
 
-  it('연 높이가 게이지를 따라 점진적으로 오른다', () => {
+  it('STEP 1 시간은 기록에 포함되지 않는다 (STEP 2 시작 순간 0초)', () => {
+    const sim = toStep2();
+    expect(sim.flightTime).toBeLessThan(DT * 2);
+    expect(heightMeters(sim.maxAltitude)).toBe(0);
+  });
+
+  it('맞힐 때마다 연이 한 칸씩 오른다', () => {
     const sim = toStep1();
-    stepSim(sim, DT, { pressed: true, taps: 10 });
-    const y1 = sim.kite.y;
+    const y0 = sim.kite.y;
+    sim.timing.cursor = sim.timing.zoneCenter;
+    stepSim(sim, DT, { pressed: true, taps: 1 });
     run(sim, 0.5);
-    expect(sim.kite.y).toBeLessThan(y1);
-    expect(sim.gauge).toBeCloseTo(10 / STEP1.TARGET_TAPS);
+    expect(sim.gauge).toBeCloseTo(1 / STEP1.TARGET_HITS);
+    expect(sim.kite.y).toBeLessThan(y0);
   });
 });
 
@@ -112,8 +146,9 @@ describe('STEP 2 균형 판정', () => {
     expect(events).toContain('crash');
     expect(events).toContain('result');
     expect(sim.phase).toBe('result');
-    expect(sim.record).toBeGreaterThan(STEP2.GRACE_TIME);
-    expect(sim.record * 10).toBeCloseTo(Math.round(sim.record * 10));
+    // 기록 = 이번 판 최고 높이 (m, 정수)
+    expect(Number.isInteger(sim.record)).toBe(true);
+    expect(sim.record).toBe(heightMeters(sim.maxAltitude));
   });
 
   it('목표 구간을 잘 따라가면 60초 이상 버틸 수 있다 (불가능한 난이도가 아님)', () => {

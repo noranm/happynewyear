@@ -3,11 +3,24 @@
 
 export const COUNTDOWN_DURATION = 2.4;
 
+// STEP 1: 가로 막대 위를 좌우로 오가는 표시가 과녁 칸에 들어올 때 누르기 (타이밍 게임)
 export const STEP1 = {
-  /** 연타 제한 시간 */
-  DURATION: 5,
-  /** 연 띄우기 성공에 필요한 터치 수 (화면에는 표시하지 않음, 초당 5회 꼴) */
-  TARGET_TAPS: 25,
+  /** 제한 시간 */
+  DURATION: 10,
+  /** 연을 띄우는 데 필요한 성공 횟수 */
+  TARGET_HITS: 5,
+  /** 표시가 막대를 가로지르는 속도 (막대 길이/초) */
+  CURSOR_SPEED: 0.85,
+  /** 한 번 맞힐 때마다 빨라지는 양 */
+  CURSOR_SPEED_UP: 0.12,
+  /** 과녁 칸 폭 (막대 길이 비율) */
+  ZONE_WIDTH: 0.22,
+  /** 한 번 맞힐 때마다 좁아지는 양 */
+  ZONE_SHRINK: 0.02,
+  /** 빗나가면 이만큼 성공 횟수가 줄어든다 (마구 누르기 방지) */
+  MISS_PENALTY: 1,
+  /** 누른 직후 이 시간 동안은 다시 눌러도 무시 (실수로 두 번 눌림 방지) */
+  TAP_COOLDOWN: 0.18,
   /** 성공 시 연이 날아오르는 연출 시간 */
   LAUNCH_ANIM: 1.6,
   /** 실패 시 연이 떨어지는 연출 시간 */
@@ -149,15 +162,15 @@ export const WIND = {
       barPush: 0, barJitter: 3.4, barDamping: 0, barAccelMult: 1, barSpeedMult: 1, zoneShake: 0,
       zoneSizeAdd: 0, drainMult: 1, visualStrength: 1,
     },
-    // 역풍: 막대가 살짝 무거워짐 → 조금 더 눌러 주면 됨 (불쾌하지 않을 정도로 약하게)
+    // 역풍: 막대가 무거워짐 (무게추) → 조금 더 오래 눌러야 함
     headwind: {
-      label: '역풍', unlockAt: 22, weight: 2, duration: [3.5, 5], warn: true, hint: '막대가 조금 무거워요',
-      barPush: -0.4, barJitter: 0, barDamping: 0, barAccelMult: 1, barSpeedMult: 1, zoneShake: 0,
+      label: '역풍', unlockAt: 22, weight: 2, duration: [3.5, 5], warn: true, hint: '막대가 무거워요',
+      barPush: -0.7, barJitter: 0, barDamping: 0, barAccelMult: 1, barSpeedMult: 1, zoneShake: 0,
       zoneSizeAdd: 0, drainMult: 1, visualStrength: 0.6,
     },
     // 돌풍: 초록 기준 구간이 아래위로 흔들림 → 흔들리는 구간을 따라가야 함 (내 막대는 그대로)
     gust: {
-      label: '돌풍', unlockAt: 30, weight: 2, duration: [3, 4.5], warn: true, hint: '초록 구간이 아래위로 흔들려요',
+      label: '돌풍', unlockAt: 30, weight: 2, duration: [3, 4.5], warn: true, hint: '기준 구간이 아래위로 흔들려요',
       barPush: 0, barJitter: 0, barDamping: 0, barAccelMult: 1, barSpeedMult: 1, zoneShake: 0.08,
       zoneSizeAdd: 0, drainMult: 1, visualStrength: 0.8,
     },
@@ -209,7 +222,14 @@ export const ALTITUDE = {
   FALL_PER_SEC: 0.07,
   /** 추락 연출 중 초당 하강량 */
   CRASH_FALL_PER_SEC: 1.2,
-  MAX: 3.4,
+  MAX: 6,
+} as const;
+
+// ───────── 기록 = 이번 판에 도달한 최고 높이 ─────────
+
+export const RECORD = {
+  /** 고도 1(화면 높이 하나)을 몇 m로 보여 줄지 */
+  METERS_PER_ALTITUDE: 100,
 } as const;
 
 // ───────── 함께 날리기 (다른 사람 연 보기) ─────────
@@ -253,6 +273,8 @@ export const VIBRATION = {
 } as const;
 
 /** 예전 버전에서 쓰던 최고 기록 키 (새 통계로 옮겨 온다) */
-export const LEGACY_BEST_RECORD_KEY = 'hanok.kite.bestRecord';
-export const STATS_KEY = 'hanok.kite.stats.v1';
+/** 기록 기준이 '비행 시간'이던 예전 통계 (최고 기록·칭호는 기준이 달라 가져오지 않고 복주머니 등만 옮긴다) */
+export const OLD_STATS_KEY_V1 = 'hanok.kite.stats.v1';
+/** 기록 기준 = 최고 높이(m) */
+export const STATS_KEY = 'hanok.kite.stats.v2';
 export const SETTINGS_KEY = 'hanok.kite.settings.v1';

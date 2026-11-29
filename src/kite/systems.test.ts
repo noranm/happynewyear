@@ -97,7 +97,7 @@ describe('돌발 바람', () => {
     expect(rise(tail)).toBeLessThan(rise(windEffect(createWindState())));
   });
 
-  it('역풍은 약하게: 손을 뗐을 때 떨어지는 속도가 평소보다 조금만 빠르다', () => {
+  it('역풍: 손을 뗐을 때 평소보다 빨리 떨어지지만 지나치지 않다', () => {
     const drop = (eff: ReturnType<typeof windEffect>) => {
       const bar = { pos: 0.6, vel: 0, size: 0.2 };
       for (let i = 0; i < 30; i++) updateBar(bar, DT, { pressed: false, taps: 0 }, eff);
@@ -106,7 +106,7 @@ describe('돌발 바람', () => {
     const calm = drop(windEffect(createWindState()));
     const head = drop(activeWind('headwind'));
     expect(head).toBeGreaterThan(calm);
-    expect(head).toBeLessThan(calm * 1.35);
+    expect(head).toBeLessThan(calm * 1.5);
   });
 
   it('돌풍은 내 막대가 아니라 초록 구간을 아래위로 흔든다', () => {
@@ -176,7 +176,10 @@ function toFlight(rng: () => number): Sim {
   const sim = createSim();
   startGame(sim);
   for (let t = 0; t < COUNTDOWN_DURATION + DT; t += DT) stepSim(sim, DT, { pressed: false, taps: 0 }, rng);
-  stepSim(sim, DT, { pressed: true, taps: STEP1.TARGET_TAPS }, rng);
+  // STEP 1을 바로 통과: 마지막 한 번을 칸 안에서 맞힌다
+  sim.timing.hits = STEP1.TARGET_HITS - 1;
+  sim.timing.cursor = sim.timing.zoneCenter;
+  stepSim(sim, DT, { pressed: true, taps: 1 }, rng);
   for (let t = 0; t < STEP1.LAUNCH_ANIM + DT; t += DT) stepSim(sim, DT, { pressed: false, taps: 0 }, rng);
   expect(sim.phase).toBe('step2');
   return sim;

@@ -61,6 +61,25 @@ export interface WindState {
   count: number;
 }
 
+/** STEP 1 타이밍 막대: 표시가 좌우로 오가고, 과녁 칸에 있을 때 누르면 성공 */
+export interface TimingState {
+  /** 표시 위치 0(왼쪽)~1(오른쪽) */
+  cursor: number;
+  /** 이동 방향 1 / -1 */
+  dir: number;
+  /** 이동 속도 (막대 길이/초) */
+  speed: number;
+  /** 과녁 칸 중심·폭 */
+  zoneCenter: number;
+  zoneWidth: number;
+  /** 성공 횟수 */
+  hits: number;
+  /** 다시 누를 수 있을 때까지 남은 시간 */
+  cooldown: number;
+  /** 마지막 판정 (연출용) */
+  last: 'hit' | 'miss' | null;
+}
+
 export type ComboTier = 'none' | 'good' | 'perfect' | 'combo';
 
 export interface ComboState {
@@ -83,8 +102,10 @@ export interface Sim {
   /** 전체 연출용 시계 (일시정지 중엔 멈춤) */
   clock: number;
 
+  /** STEP 1에서 누른 횟수 */
   taps: number;
-  /** STEP 1 상승 게이지 0~1 */
+  timing: TimingState;
+  /** STEP 1 상승 게이지 0~1 (= 성공 횟수 / 목표) */
   gauge: number;
   /** 화면에 보이는 연 높이 0~1 (게이지를 부드럽게 따라감) */
   lift: number;
@@ -104,9 +125,11 @@ export interface Sim {
   altitude: number;
   /** 고도 변화 속도 (연출용: 떨어질 때 연이 처진다) */
   climbRate: number;
+  /** 이번 판에 도달한 최고 고도 (기록의 기준) */
+  maxAltitude: number;
 
   kite: KiteVisual;
-  /** 확정된 기록 (STEP 2 비행 시간, 0.1초 단위) */
+  /** 확정된 기록: 이번 판 최고 높이 (m, 정수) */
   record: number;
 }
 
@@ -118,6 +141,8 @@ export interface FrameInput {
 }
 
 export type SimEvent =
+  | 'step1Hit'
+  | 'step1Miss'
   | 'step1Success'
   | 'step1Fail'
   | 'step2Start'
