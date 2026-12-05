@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { JeonGame } from './jeon';
+import { JesaGame } from './jesa';
 import { KiteGame } from './kite';
 
-type Scene = 'menu' | 'kite' | 'jeon';
+type Scene = 'menu' | 'kite' | 'jesa';
 
 // 단독 실행용 호스트. 한옥마을 본 프로젝트가 생기면 각 게임의 onReturnToVillage에서 장면을 바꾸면 된다.
 export default function App() {
@@ -10,7 +10,7 @@ export default function App() {
   const toMenu = () => setScene('menu');
 
   if (scene === 'kite') return <KiteGame onReturnToVillage={toMenu} />;
-  if (scene === 'jeon') return <JeonGame onReturnToVillage={toMenu} />;
+  if (scene === 'jesa') return <JesaGame onReturnToVillage={toMenu} />;
 
   return (
     <div className="app-menu">
@@ -20,8 +20,8 @@ export default function App() {
         <button type="button" className="app-menu__btn" onClick={() => setScene('kite')}>
           연날리기
         </button>
-        <button type="button" className="app-menu__btn" onClick={() => setScene('jeon')}>
-          엄마 몰래 전 집어먹기
+        <button type="button" className="app-menu__btn" onClick={() => setScene('jesa')}>
+          제사상 훔쳐 먹기
         </button>
       </div>
     </div>
